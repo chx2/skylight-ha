@@ -20,7 +20,15 @@ All notable changes to this integration are listed here. The format follows
   or more categories, such as Breakfast, Lunch or Dinner. The list comes from your frame,
   so it includes custom categories. `meal_slots` sets which are chosen at first. Filters
   you've already saved are kept.
-- `skylight.get_calendar` also returns `meal_slots`.
+- **Edit events on the calendar card.** In month view, click an event to edit it. In agenda
+  view, on a phone or with a keyboard, open the event from the list and choose **Edit**:
+  - Change the title, people, dates and times, location and notes, or make an event repeat.
+    For repeating events, choose **This event only**, **This and future events** or **All
+    events**.
+  - Only what you change is sent to Skylight. Read-only events, such as holiday feeds, show
+    their details instead.
+- `skylight.update_event`: change an event. Fields left out stay the same.
+- `skylight.get_calendar` also returns `meal_slots`, and whether each event is `editable`.
 
 ### Changed
 
@@ -28,6 +36,8 @@ All notable changes to this integration are listed here. The format follows
   and choose ones from the same frame.
 - On the calendar card, **Show everyone** is now **Clear filters**. It clears the people,
   meal category and calendar filters.
+- In month view on wide cards, clicking an event's name opens it. Click anywhere else on the
+  day to choose the day.
 
 ### Fixed
 

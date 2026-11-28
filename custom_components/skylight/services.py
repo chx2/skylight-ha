@@ -50,6 +50,7 @@ from .models import (
     SourceCalendar,
     build_recipe_description,
     event_in_calendar,
+    is_occurrence_id,
     parse_events,
     parse_meal_sittings,
     resolve_members,
@@ -61,6 +62,8 @@ APPLY_TO = vol.In([APPLY_TO_ONE, APPLY_TO_FUTURE, APPLY_TO_ALL])
 MEDIA_EXTS = {"jpg", "jpeg", "png", "gif", "heic", "heif", "webp", "mp4", "mov", "m4v"}
 PHOTO_EXTS = {"jpg", "jpeg", "png", "heic", "heif", "webp"}
 MAX_CALENDAR_DAYS = 62
+EVENT_TIMES = ("start_date_time", "end_date_time", "start_date", "end_date")
+EVENT_TIMES_HELP = "Give start_date_time and end_date_time, or start_date and end_date for an all-day event"
 
 BASE = {vol.Optional(ATTR_ENTRY): cv.string}
 STR_LIST = vol.All(cv.ensure_list, [cv.string])
@@ -188,6 +191,7 @@ def _event_dict(ev: Event, sources: list[SourceCalendar]) -> dict[str, Any]:
     def wire(value: date | datetime) -> str:
         return (dt_util.as_local(value) if isinstance(value, datetime) else value).isoformat()
 
+    source = next((s for s in sources if event_in_calendar(ev, s)), None)
     return {
         "id": ev.id,
         "summary": ev.summary,
@@ -199,7 +203,8 @@ def _event_dict(ev: Event, sources: list[SourceCalendar]) -> dict[str, Any]:
         "location": ev.location,
         "recurring": ev.recurring,
         "assignee_ids": list(ev.category_ids),
-        "calendar_id": next((s.id for s in sources if event_in_calendar(ev, s)), None),
+        "calendar_id": source.id if source else None,
+        "editable": ev.editable and not (source and source.read_only),
     }
 
 
@@ -289,10 +294,11 @@ def _find_calendar(sources: list[SourceCalendar], ref: str) -> SourceCalendar:
     raise ServiceValidationError(f"Can't add events to calendar '{ref}'. Valid: {valid}")
 
 
-async def _create_event(hass: HomeAssistant, call: ServiceCall) -> ServiceResponse:
-    rt = _entry_runtime(hass, call)
-    d = call.data
-    given = {k for k in ("start_date_time", "end_date_time", "start_date", "end_date") if k in d}
+def _event_times(d: dict[str, Any]) -> dict[str, Any]:
+    """The start and end as Home Assistant event fields, or nothing if neither is given."""
+    given = {k for k in EVENT_TIMES if k in d}
+    if not given:
+        return {}
     if given == {"start_date_time", "end_date_time"}:
         tz = dt_util.get_default_time_zone()
         start, end = (
@@ -301,12 +307,19 @@ async def _create_event(hass: HomeAssistant, call: ServiceCall) -> ServiceRespon
     elif given == {"start_date", "end_date"}:
         start, end = d["start_date"], d["end_date"]
     else:
-        raise ServiceValidationError(
-            "Give start_date_time and end_date_time, or start_date and end_date for an all-day event"
-        )
+        raise ServiceValidationError(EVENT_TIMES_HELP)
     if end <= start:
         raise ServiceValidationError("The event has to end after it starts")
-    fields: dict[str, Any] = {"summary": d["summary"], "dtstart": start, "dtend": end}
+    return {"dtstart": start, "dtend": end}
+
+
+async def _create_event(hass: HomeAssistant, call: ServiceCall) -> ServiceResponse:
+    rt = _entry_runtime(hass, call)
+    d = call.data
+    times = _event_times(d)
+    if not times:
+        raise ServiceValidationError(EVENT_TIMES_HELP)
+    fields: dict[str, Any] = {"summary": d["summary"], **times}
     fields.update({k: d[k] for k in ("description", "location", "rrule") if d.get(k)})
     body = ha_to_skylight(fields)
     body["timezone"] = hass.config.time_zone
@@ -321,6 +334,37 @@ async def _create_event(hass: HomeAssistant, call: ServiceCall) -> ServiceRespon
     await rt.calendar.async_refresh()
     created = (resp or {}).get("data")
     return {"event_id": str(created["id"]) if isinstance(created, dict) and created.get("id") else None}
+
+
+async def _update_event(hass: HomeAssistant, call: ServiceCall) -> None:
+    """Change the given fields of an event and leave the rest alone.
+
+    Unverified: the request follows Skylight's web app and hasn't been seen
+    working live. That includes Skylight keeping the fields left out, and how it
+    moves a series when ``apply_to`` is "future" or "all" and the times change.
+    """
+    rt = _entry_runtime(hass, call)
+    d = call.data
+    event_id = d["event_id"]
+    fields = _event_times(d)
+    fields.update({k: d[k] for k in ("summary", "description", "location", "rrule") if k in d})
+    body = ha_to_skylight(fields)
+    if "assignees" in d:
+        body["category_ids"] = _members(rt, d["assignees"])
+    if not body:
+        raise ServiceValidationError("Give at least one thing to change")
+    # The calendar card can show events outside the polled window, so the event
+    # might not be loaded. Its id still says whether it's a repeating event.
+    data = rt.calendar.data
+    event = next((e for e in (data.events if data else []) if e.id == event_id), None)
+    recurring = event.recurring if event else is_occurrence_id(event_id)
+    apply_to = d.get("apply_to") or (APPLY_TO_ONE if recurring else None)
+    if "rrule" in d and apply_to == APPLY_TO_ONE:
+        raise ServiceValidationError("To change how an event repeats, set apply_to to future or all")
+    body["timezone"] = hass.config.time_zone
+    await _guard("update the event", rt.api.update_calendar_event(rt.frame_id, event_id, body, apply_to))
+    # Not async_request_refresh: its cooldown could let the card reload old data.
+    await rt.calendar.async_refresh()
 
 
 async def _set_event_assignees(hass: HomeAssistant, call: ServiceCall) -> None:
@@ -754,6 +798,26 @@ SERVICES: dict[str, tuple[vol.Schema, Callable, SupportsResponse]] = {
         ),
         _create_event,
         SupportsResponse.OPTIONAL,
+    ),
+    "update_event": (
+        vol.Schema(
+            {
+                **BASE,
+                vol.Required("event_id"): cv.string,
+                vol.Optional("summary"): vol.All(cv.string, vol.Length(min=1)),
+                vol.Optional("start_date_time"): cv.datetime,
+                vol.Optional("end_date_time"): cv.datetime,
+                vol.Optional("start_date"): cv.date,
+                vol.Optional("end_date"): cv.date,
+                vol.Optional("assignees"): STR_LIST,
+                vol.Optional("location"): cv.string,
+                vol.Optional("description"): cv.string,
+                vol.Optional("rrule"): cv.string,
+                vol.Optional("apply_to"): APPLY_TO,
+            }
+        ),
+        _update_event,
+        SupportsResponse.NONE,
     ),
     "set_event_assignees": (
         vol.Schema(

@@ -117,6 +117,8 @@ class SourceCalendar:
     account_id: str | None
     editable: bool
     default_for_new_events: bool
+    # Only when Skylight says so. ``editable`` is also False when it doesn't say.
+    read_only: bool
 
     @property
     def accepts_new_events(self) -> bool:
@@ -138,6 +140,7 @@ def parse_source_calendars(doc: Any) -> list[SourceCalendar]:
                 account_id=_rel_id(sc, "calendar_account"),
                 editable=bool(attrs.get("editable")),
                 default_for_new_events=bool(attrs.get("default_for_new_events")),
+                read_only=attrs.get("editable") is False,
             )
         )
     return out
@@ -174,6 +177,11 @@ class Event:
 
 
 _OCCURRENCE_ID = re.compile(r"^\d+-\d+$")
+
+
+def is_occurrence_id(event_id: str) -> bool:
+    """Whether ``event_id`` is one occurrence of a repeating event."""
+    return bool(_OCCURRENCE_ID.match(event_id))
 
 
 def _rrule_string(raw: Any) -> str | None:
@@ -216,7 +224,7 @@ def parse_events(doc: Any) -> list[Event]:
                 description=attrs.get("description") or "",
                 location=attrs.get("location") or "",
                 rrule=_rrule_string(attrs.get("rrule")),
-                recurring=bool(attrs.get("recurring")) or bool(_OCCURRENCE_ID.match(event_id)),
+                recurring=bool(attrs.get("recurring")) or is_occurrence_id(event_id),
                 category_ids=tuple(_rel_ids(ev, "categories")),
                 calendar_id=attrs.get("calendar_id"),
                 source_calendar_id=_rel_id(ev, "source_calendar"),

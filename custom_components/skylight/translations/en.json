@@ -280,6 +280,60 @@
         }
       }
     },
+    "update_event": {
+      "name": "Update event",
+      "description": "Change a calendar event. Fields left out stay the same.",
+      "fields": {
+        "event_id": {
+          "name": "Event ID",
+          "description": "The event's id (the id in get_calendar, or the uid in calendar.get_events)."
+        },
+        "summary": {
+          "name": "Title",
+          "description": "New name."
+        },
+        "start_date_time": {
+          "name": "Start time",
+          "description": "For a timed event. Use with End time."
+        },
+        "end_date_time": {
+          "name": "End time",
+          "description": "For a timed event."
+        },
+        "start_date": {
+          "name": "Start date",
+          "description": "For an all-day event. Use with End date."
+        },
+        "end_date": {
+          "name": "End date",
+          "description": "For an all-day event: the day after the last day."
+        },
+        "assignees": {
+          "name": "Assignees",
+          "description": "Family member names or ids. Replaces who it's for. An empty list un-assigns everyone."
+        },
+        "location": {
+          "name": "Location",
+          "description": "New location. Empty text removes it."
+        },
+        "description": {
+          "name": "Description",
+          "description": "New notes. Empty text removes them."
+        },
+        "rrule": {
+          "name": "Repeat rule",
+          "description": "iCalendar RRULE, e.g. FREQ=WEEKLY. Empty text stops it repeating. If the event already repeats, set Apply to as well."
+        },
+        "apply_to": {
+          "name": "Apply to",
+          "description": "For repeating events: this one, this and future, or all. Default: this one."
+        },
+        "config_entry_id": {
+          "name": "Frame",
+          "description": "Which Skylight frame to use. Only needed when several are set up."
+        }
+      }
+    },
     "set_event_assignees": {
       "name": "Set event assignees",
       "description": "Change which family members a calendar event belongs to. The calendar dialog can't show assignees, so use this.",

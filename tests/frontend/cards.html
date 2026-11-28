@@ -41,13 +41,15 @@
   const day = (n) => iso(new Date(today.getFullYear(), today.getMonth(), today.getDate() + n));
   const event = (id, summary, start, end, people, extra = {}) => ({
     id, summary, emoji: null, start, end, all_day: !start.includes("T"), description: "", location: "", recurring: false,
-    assignee_ids: people, calendar_id: "300", ...extra,
+    assignee_ids: people, calendar_id: "300", editable: true, ...extra,
   });
   window.events = [
     event("1", "Dentist", `${day(0)}T17:00:00-06:00`, `${day(0)}T17:45:00-06:00`, ["11"], { location: "Clinic", description: "Bring card" }),
     event("2", "Soccer <b>finals</b>", day(0), day(1), ["12"], { emoji: "⚽", recurring: true }),
     event("3", "Bin day", day(0), day(1), []),
-    event("4", "Camping", day(2), day(5), ["11", "12"], { calendar_id: "301" }),
+    event("4", "Camping", day(2), day(5), ["11", "12"], { calendar_id: "301", editable: false }),
+    event("6", "Reminder", `${day(3)}T09:00:00-06:00`, `${day(3)}T09:00:00-06:00`, ["12"], { location: "1 Main St\r\nSpringfield", description: "Line 1\r\nLine 2" }),
+    event("7-1767018600", "Piano", `${day(4)}T16:00:00-06:00`, `${day(4)}T16:30:00-06:00`, ["12"], { recurring: true }),
     event("5", "Late film", `${day(1)}T22:00:00-06:00`, `${day(2)}T00:00:00-06:00`, ["11"]),
   ];
   const responses = {
@@ -66,6 +68,13 @@
       const end = d.end_date || d.end_date_time.replace(" ", "T");
       window.events.push(event(String(window.events.length + 1), d.summary, start, end, d.assignees || []));
       return { event_id: String(window.events.length) };
+    },
+    update_event: (d) => {
+      const old = window.events.find((e) => e.id === d.event_id);
+      const start = d.start_date || d.start_date_time?.replace(" ", "T") || old.start;
+      const end = d.end_date || d.end_date_time?.replace(" ", "T") || old.end;
+      const { summary = old.summary, location = old.location, description = old.description, assignees = old.assignee_ids } = d;
+      Object.assign(old, { summary, location, description, start, end, all_day: !start.includes("T"), assignee_ids: assignees });
     },
     list_recipes: () => ({ recipes: [], meal_slots: ["Breakfast", "Lunch", "Dinner"], sidekick_available: plus }),
     import_recipe_from_url: () => ({ finished: true, created_items: [{ id: "502", type: "meal_recipe", summary: "Bagels" }] }),
@@ -89,7 +98,8 @@
     callWS: async (msg) => { calls.push(["ws", msg]); log("ws", msg); return msg.type === "todo/item/list" ? { items: recipes } : null; },
     callService: async (d, s, data, t, n, r) => { calls.push(["service", d, s, data, r]); log("service", d, s, data);
       if (window.failNext && s !== "get_calendar" && s !== "list_recipes") { const message = window.failNext; window.failNext = null; throw new Error(message); }
-      return r ? { response: responses[s]?.(data) ?? {} } : undefined;
+      const response = responses[s]?.(data) ?? {};
+      return r ? { response } : undefined;
     },
     callApi: async (m, path) => {
       calls.push(["api", m, path]);

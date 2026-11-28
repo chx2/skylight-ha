@@ -118,6 +118,10 @@ class SourceCalendar:
     editable: bool
     default_for_new_events: bool
 
+    @property
+    def accepts_new_events(self) -> bool:
+        return bool(self.editable and self.source_id and self.account_id)
+
 
 def parse_source_calendars(doc: Any) -> list[SourceCalendar]:
     out: list[SourceCalendar] = []
@@ -137,6 +141,18 @@ def parse_source_calendars(doc: Any) -> list[SourceCalendar]:
             )
         )
     return out
+
+
+def parse_plus_access(doc: Any) -> bool | None:
+    """Whether the account has Skylight Plus, or None when Skylight doesn't say.
+
+    The response shape hasn't been seen live, so only an explicit ``active``
+    boolean counts. Anything else is "unknown", which callers treat as allowed.
+    """
+    data = doc.get("data") if isinstance(doc, dict) else None
+    attrs = data.get("attributes") if isinstance(data, dict) else None
+    active = attrs.get("active") if isinstance(attrs, dict) else None
+    return active if isinstance(active, bool) else None
 
 
 @dataclass(frozen=True)
@@ -209,6 +225,13 @@ def parse_events(doc: Any) -> list[Event]:
             )
         )
     return out
+
+
+def event_in_calendar(event: Event, source: SourceCalendar) -> bool:
+    """Whether ``event`` came from the connected calendar ``source``."""
+    if event.source_calendar_id:
+        return event.source_calendar_id == source.id
+    return bool(source.source_id) and event.calendar_id == source.source_id
 
 
 ASSIGNEE_FOOTER_PREFIX = "Assigned to: "

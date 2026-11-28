@@ -11,8 +11,59 @@
  *   meal_slot_entity: select.<frame>_meal_slot
  *   days: 7
  *
- * Both accept config_entry_id when several frames are set up.
+ *   type: custom:skylight-calendar-card    # everything below is optional
+ *   default_view: month                    # or agenda
+ *   days: 14                               # length of the agenda
+ *   people: [Alex]                         # who to show at first (default: everyone)
+ *   show_meals: true
+ *   recipes_path: /lovelace/recipes        # dashboard view with the recipe card
+ *
+ *   type: custom:skylight-add-recipe-card  # everything below is optional
+ *   sidekick: true                         # or false; default: ask Skylight
+ *   recipes_path: /lovelace/recipes
+ *
+ * All of them accept title, and config_entry_id when several frames are set up.
  */
+
+/*
+ * Recipe pages live in the address bar (?skylight_recipe=<id>), so the browser's
+ * back button works and a page can be linked to or bookmarked.
+ */
+const PAGE_PARAM = "skylight_recipe";
+const PAGE_EVENT = "skylight-recipe-page";
+let recipeCardsOnPage = 0;
+
+const currentRecipePage = () => new URLSearchParams(window.location.search).get(PAGE_PARAM);
+
+function recipeUrl(id, path) {
+  const url = new URL(path || window.location.href, window.location.origin);
+  if (id) url.searchParams.set(PAGE_PARAM, id);
+  else url.searchParams.delete(PAGE_PARAM);
+  return url.pathname + url.search + url.hash;
+}
+
+// A recipe can be opened when its card is here, or we know which view it's on.
+const canOpenRecipe = (path) => Boolean(path) || recipeCardsOnPage > 0;
+
+function openRecipe(id, path) {
+  const here = recipeCardsOnPage > 0;
+  // From one recipe straight to another, "All recipes" should still mean the list.
+  const fromList = here && !currentRecipePage();
+  window.history.pushState({ skylightFromList: fromList }, "", recipeUrl(id, here ? null : path));
+  // Home Assistant needs telling when the dashboard view itself changes.
+  if (here) window.dispatchEvent(new Event(PAGE_EVENT));
+  else window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
+}
+
+function replaceRecipePage(id) {
+  window.history.replaceState(window.history.state, "", recipeUrl(id));
+  window.dispatchEvent(new Event(PAGE_EVENT));
+}
+
+function closeRecipe() {
+  if (window.history.state?.skylightFromList) window.history.back();
+  else replaceRecipePage(null);
+}
 
 const esc = (s) =>
   String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -40,9 +91,23 @@ const localDate = (d) => {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 };
 
+// Calendar-day maths on YYYY-MM-DD strings, in UTC so daylight saving can't shift a day.
+const addDays = (day, n) => {
+  const d = new Date(`${day}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+};
+const addMonths = (day, n) => {
+  const d = new Date(`${day.slice(0, 7)}-01T00:00:00Z`);
+  d.setUTCMonth(d.getUTCMonth() + n);
+  return d.toISOString().slice(0, 10);
+};
+// Colours come from Skylight and go into a style attribute, so only allow hex.
+const safeColor = (c) => (/^#[0-9a-f]{3,8}$/i.test(c || "") ? c : "var(--secondary-text-color)");
+
 const BASE_CSS = `
   :host { display:block; }
-  ha-card { padding: 12px 16px 16px; }
+  ha-card { display:block; padding: 12px 16px 16px; }
   h2 { margin: 4px 0 12px; font-size: 1.2em; font-weight: 500; }
   .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
   input, textarea, select {
@@ -64,6 +129,7 @@ const BASE_CSS = `
 `;
 
 class SkylightBase extends HTMLElement {
+  static needsEntity = true;
   constructor() {
     super();
     this.attachShadow({ mode: "open" });
@@ -71,7 +137,7 @@ class SkylightBase extends HTMLElement {
     this._busy = false;
   }
   setConfig(config) {
-    if (!config || !config.entity) throw new Error("Set 'entity'");
+    if (!config || (this.constructor.needsEntity && !config.entity)) throw new Error("Set 'entity'");
     this._config = config;
     this._render();
   }
@@ -86,8 +152,9 @@ class SkylightBase extends HTMLElement {
     this._msg = null;
     this._render();
     try {
-      await fn();
-      this._msg = label ? { ok: true, text: label } : null;
+      const result = await fn();
+      const text = label ?? (typeof result === "string" ? result : null);
+      this._msg = text ? { ok: true, text } : null;
       // Edits don't always change the entity's state, so reload explicitly.
       if (this._load) await this._load();
     } catch (err) {
@@ -96,9 +163,40 @@ class SkylightBase extends HTMLElement {
     this._busy = false;
     this._render();
   }
+  // Replace the card's HTML. While _formKey() stays the same, whatever was typed,
+  // ticked or opened is put back, so a refresh or an error doesn't lose it.
+  // Controls marked data-live are drawn from the card's own state instead.
+  _paint(html) {
+    const root = this.shadowRoot;
+    const key = this._formKey();
+    const kept = [];
+    let focused = null;
+    if (key === this._paintedKey) {
+      root.querySelectorAll("input[id], select[id], textarea[id], details[id]").forEach((el) => {
+        if (el.type !== "file" && !("live" in el.dataset)) kept.push({ id: el.id, value: el.value, checked: el.checked, open: el.open });
+      });
+      const active = root.activeElement;
+      if (active?.id) focused = { id: active.id, start: active.selectionStart, end: active.selectionEnd };
+    }
+    this._paintedKey = key;
+    root.innerHTML = html;
+    for (const old of kept) {
+      const el = root.getElementById(old.id);
+      if (!el) continue;
+      if (el.localName === "details") el.open = old.open;
+      else if (el.type === "checkbox") el.checked = old.checked;
+      else el.value = old.value;
+    }
+    const target = focused && root.getElementById(focused.id);
+    if (target) {
+      target.focus();
+      // Date, number and URL-like inputs report null and reject a selection.
+      if (typeof focused.start === "number") target.setSelectionRange(focused.start, focused.end);
+    }
+  }
   _message() {
     if (!this._msg) return "";
-    return `<div class="${this._msg.ok ? "ok" : "error"}">${esc(this._msg.text)}</div>`;
+    return `<div class="${this._msg.ok ? "ok" : "error"}" role="${this._msg.ok ? "status" : "alert"}">${esc(this._msg.text)}</div>`;
   }
   _slots() {
     const ent = this._config.meal_slot_entity && this._hass?.states[this._config.meal_slot_entity];
@@ -119,6 +217,42 @@ class SkylightRecipeCard extends SkylightBase {
     this._selected = null;
     this._mode = "list"; // list | view | edit | new | import
     this._stamp = null;
+  }
+  connectedCallback() {
+    recipeCardsOnPage += 1;
+    this._onPage = () => this._syncPage();
+    window.addEventListener("popstate", this._onPage);
+    window.addEventListener(PAGE_EVENT, this._onPage);
+    this._syncPage();
+  }
+  disconnectedCallback() {
+    recipeCardsOnPage -= 1;
+    window.removeEventListener("popstate", this._onPage);
+    window.removeEventListener(PAGE_EVENT, this._onPage);
+  }
+  // Show whatever recipe the address bar says.
+  _syncPage() {
+    const id = currentRecipePage();
+    const onRecipe = this._mode === "view" || this._mode === "edit";
+    if (id && !(onRecipe && id === this._selected)) {
+      this._selected = id;
+      this._mode = "view";
+      this._msg = null;
+      this._render();
+      // An id this card doesn't have may belong to another frame's card.
+      if (this._recipe()) this.scrollIntoView({ block: "start" });
+    } else if (!id && onRecipe) {
+      this._selected = null;
+      this._mode = "list";
+      this._render();
+    }
+  }
+  _formKey() {
+    return `${this._mode}:${this._selected}`;
+  }
+  _visible() {
+    const q = this._query.toLowerCase();
+    return this._items.filter((i) => !q || i.name.toLowerCase().includes(q) || i.description.toLowerCase().includes(q));
   }
   static getStubConfig(hass) {
     const todo = Object.keys(hass.states).find((e) => e.startsWith("todo.") && e.endsWith("recipe_box"));
@@ -157,33 +291,51 @@ class SkylightRecipeCard extends SkylightBase {
     else if (this._mode === "new") body = this._formHtml(null);
     else if (this._mode === "import") body = this._importHtml();
     else body = this._listHtml();
-    this.shadowRoot.innerHTML = `<style>${BASE_CSS}
-      .list { list-style:none; margin:8px 0 0; padding:0; max-height: 420px; overflow:auto; }
-      .list li { padding:10px 4px; border-bottom:1px solid var(--divider-color); cursor:pointer; }
-      .list li:hover { background: var(--secondary-background-color); }
+    this._paint(`<style>${BASE_CSS}
+      :host { scroll-margin-top: calc(var(--header-height, 56px) + 8px); }
+      .list { display:grid; grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); gap:8px; margin-top:12px; }
+      .tile { display:flex; flex-direction:column; justify-content:space-between; gap:8px; min-height:88px; padding:12px; text-align:left;
+        border-radius:12px; border:1px solid var(--divider-color); background:transparent; color:var(--primary-text-color); overflow-wrap:anywhere; }
+      .tile:hover, .tile:focus-visible { background: var(--secondary-background-color); border-color: var(--primary-color); }
+      .page-title { margin:16px 0 4px; font-size:1.6em; font-weight:500; overflow-wrap:anywhere; }
+      li { margin: 6px 0; line-height: 1.5; }
       ul.ing, ol.steps { padding-left: 20px; }
       .grow { flex:1; min-width: 140px; }
       label { display:block; margin: 10px 0 4px; font-size:.9em; color: var(--secondary-text-color); }
-    </style><ha-card><h2>${title}</h2>${this._message()}${body}</ha-card>`;
+    </style><ha-card>${body.startsWith("<!--page-->") ? "" : `<h2>${title}</h2>`}${this._message()}${body}</ha-card>`);
     this._bind();
   }
   _listHtml() {
-    const q = this._query.toLowerCase();
-    const items = this._items.filter((i) => !q || i.name.toLowerCase().includes(q) || i.description.toLowerCase().includes(q));
+    const items = this._visible();
+    const count = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+    const tile = (i) => {
+      const p = parseRecipe(i.description);
+      return `<button class="tile" data-id="${esc(i.id)}"><strong>${esc(i.name)}</strong>
+        <span class="muted">${count(p.ingredients.length, "ingredient")} · ${count(p.instructions.length, "step")}</span></button>`;
+    };
     return `
       <div class="row">
         <input class="grow" id="search" placeholder="Search recipes or ingredients" value="${esc(this._query)}">
         <button id="new">New</button>
         <button class="flat" id="import">Import URL</button>
       </div>
-      <ul class="list">${items.map((i) => `<li data-id="${esc(i.id)}">${esc(i.name)}</li>`).join("") || `<li class="muted">No recipes</li>`}</ul>`;
+      ${items.length ? `<div class="list">${items.map(tile).join("")}</div>` : `<p class="muted">No recipes</p>`}`;
   }
   _viewHtml(r) {
     const p = parseRecipe(r.description);
     const slots = this._slots();
     const today = localDate(new Date());
-    return `
-      <div class="row"><button class="flat" id="back">← Back</button><strong class="grow">${esc(r.name)}</strong></div>
+    const around = this._visible();
+    const at = around.findIndex((i) => i.id === r.id);
+    const step = (id, offset, label, text) => {
+      const other = at < 0 ? null : around[at + offset];
+      return `<button class="flat" id="${id}" aria-label="${label}" ${other ? `data-to="${esc(other.id)}" title="${esc(other.name)}"` : "disabled"}>${text}</button>`;
+    };
+    return `<!--page-->
+      <div class="row"><button class="flat" id="back">← All recipes</button><span class="grow"></span>
+        ${at < 0 ? "" : `<span class="muted">${at + 1} of ${around.length}</span>`}
+        ${step("previous", -1, "Previous recipe", "‹")}${step("following", 1, "Next recipe", "›")}</div>
+      <h2 class="page-title">${esc(r.name)}</h2>
       ${p.notes.length ? `<p>${p.notes.map(esc).join("<br>")}</p>` : ""}
       <h3>Ingredients</h3>
       ${p.ingredients.length ? `<ul class="ing">${p.ingredients.map((i) => `<li>${esc(i)}</li>`).join("")}</ul>` : `<p class="muted">None listed (add an "Ingredients:" section).</p>`}
@@ -228,24 +380,17 @@ class SkylightRecipeCard extends SkylightBase {
     if (search) {
       search.addEventListener("input", (e) => {
         this._query = e.target.value;
-        const pos = e.target.selectionStart;
         this._render();
-        const s = this.shadowRoot.getElementById("search");
-        s.focus();
-        s.setSelectionRange(pos, pos);
       });
     }
-    this.shadowRoot.querySelectorAll(".list li[data-id]").forEach((li) =>
-      li.addEventListener("click", () => {
-        this._selected = li.dataset.id;
-        this._mode = "view";
-        this._msg = null;
-        this._render();
-      })
-    );
+    this.shadowRoot
+      .querySelectorAll(".tile[data-id]")
+      .forEach((tile) => tile.addEventListener("click", () => openRecipe(tile.dataset.id)));
+    for (const id of ["previous", "following"]) on(id, (e) => replaceRecipePage(e.currentTarget.dataset.to));
     on("back", () => {
-      this._mode = this._mode === "edit" ? "view" : "list";
       this._msg = null;
+      if (this._mode === "view") return closeRecipe();
+      this._mode = this._mode === "edit" ? "view" : "list";
       this._render();
     });
     on("new", () => ((this._mode = "new"), (this._msg = null), this._render()));
@@ -259,7 +404,7 @@ class SkylightRecipeCard extends SkylightBase {
       if (!r || !confirm(`Delete "${r.name}"? This can't be undone.`)) return;
       this._run("Recipe deleted", async () => {
         await this._service("delete_recipe", { recipe: r.id });
-        this._mode = "list";
+        closeRecipe();
       });
     });
     on("plan", () => {
@@ -460,11 +605,675 @@ class SkylightMealPlanCard extends SkylightBase {
   }
 }
 
-if (!customElements.get("skylight-recipe-card")) customElements.define("skylight-recipe-card", SkylightRecipeCard);
-if (!customElements.get("skylight-meal-plan-card")) customElements.define("skylight-meal-plan-card", SkylightMealPlanCard);
+// ── Calendar card ────────────────────────────────────────────────────────
+
+const REFRESH_MS = 5 * 60 * 1000;
+const WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+const REPEATS = [
+  ["", "Doesn't repeat"],
+  ["FREQ=DAILY", "Every day"],
+  ["FREQ=WEEKLY", "Every week"],
+  ["FREQ=MONTHLY", "Every month"],
+  ["FREQ=YEARLY", "Every year"],
+];
+
+class SkylightCalendarCard extends SkylightBase {
+  static needsEntity = false;
+  constructor() {
+    super();
+    this._mode = "browse"; // browse | add
+    this._view = "month"; // month | agenda
+    this._data = null;
+    this._loadError = null;
+    this._request = 0;
+    this._cursor = null; // first day of the month or agenda being shown
+    this._day = null; // selected day
+    this._filters = { people: [], meals: true, calendar: "" };
+  }
+  static getStubConfig() {
+    return {};
+  }
+  setConfig(config) {
+    this._view = config?.default_view === "agenda" ? "agenda" : "month";
+    const defaults = [config?.config_entry_id || "", config?.people || [], config?.show_meals !== false];
+    // The defaults are part of the key, so changing them in YAML takes effect.
+    this._storageKey = `skylight-calendar:${JSON.stringify(defaults)}`;
+    this._filters = { people: null, meals: config?.show_meals !== false, calendar: "" };
+    try {
+      const saved = JSON.parse(localStorage.getItem(this._storageKey));
+      if (saved && Array.isArray(saved.people)) {
+        this._filters = { people: saved.people, meals: !!saved.meals, calendar: String(saved.calendar || "") };
+      }
+    } catch (err) {
+      // Storage is unavailable or corrupt: use the defaults.
+    }
+    super.setConfig(config);
+    if (this._hass) this._load();
+  }
+  connectedCallback() {
+    this._timer = setInterval(() => {
+      if (!document.hidden) this._load();
+    }, REFRESH_MS);
+    if (this._hass && this._data) this._load();
+  }
+  disconnectedCallback() {
+    clearInterval(this._timer);
+  }
+  set hass(hass) {
+    const first = !this._hass;
+    this._hass = hass;
+    if (first) this._load();
+  }
+  get _lang() {
+    return this._hass?.locale?.language || undefined;
+  }
+  _today() {
+    // Skylight times are shown in Home Assistant's time zone, so "today" is too.
+    try {
+      return new Intl.DateTimeFormat("en-CA", { timeZone: this._hass?.config?.time_zone }).format(new Date());
+    } catch (err) {
+      return localDate(new Date());
+    }
+  }
+  _firstWeekday() {
+    const named = WEEKDAYS.indexOf(this._hass?.locale?.first_weekday);
+    if (named >= 0) return named;
+    try {
+      const locale = new Intl.Locale(this._lang || navigator.language);
+      return (locale.getWeekInfo?.() || locale.weekInfo).firstDay % 7;
+    } catch (err) {
+      return 0;
+    }
+  }
+  _label(day, options) {
+    return new Date(`${day}T00:00:00Z`).toLocaleDateString(this._lang, { timeZone: "UTC", ...options });
+  }
+  _time(iso) {
+    const format = this._hass?.locale?.time_format;
+    const hour12 = format === "12" ? true : format === "24" ? false : undefined;
+    // The wall-clock part is already in Home Assistant's time zone.
+    return new Date(`${iso.slice(0, 16)}:00Z`).toLocaleTimeString(this._lang, {
+      timeZone: "UTC",
+      hour: "numeric",
+      minute: "2-digit",
+      hour12,
+    });
+  }
+  _range() {
+    if (this._view === "agenda") return { start: this._cursor, days: this._agendaDays() };
+    const first = `${this._cursor.slice(0, 7)}-01`;
+    const back = (new Date(`${first}T00:00:00Z`).getUTCDay() - this._firstWeekday() + 7) % 7;
+    return { start: addDays(first, -back), days: 42 };
+  }
+  _agendaDays() {
+    return Math.min(60, Math.max(1, Math.round(Number(this._config.days)) || 14));
+  }
+  async _load() {
+    if (!this._hass || !this._config) return;
+    if (!this._cursor) this._cursor = this._day = this._today();
+    const request = ++this._request;
+    const { start, days } = this._range();
+    try {
+      const res = await this._service("get_calendar", { start_date: start, end_date: addDays(start, days) }, true);
+      if (request !== this._request) return; // a newer load is on its way
+      this._data = res.response;
+      this._loadError = null;
+      if (this._filters.people === null) {
+        const wanted = (this._config.people || []).map((n) => String(n).toLowerCase());
+        this._filters.people = this._data.members
+          .filter((m) => wanted.includes(m.name.toLowerCase()) || wanted.includes(m.id))
+          .map((m) => m.id);
+      }
+    } catch (err) {
+      if (request !== this._request) return;
+      this._loadError = `Couldn't load the calendar: ${err?.message || err}`;
+    }
+    this._render();
+  }
+  _saveFilters() {
+    try {
+      localStorage.setItem(this._storageKey, JSON.stringify(this._filters));
+    } catch (err) {
+      // Filters still work, they just won't be remembered.
+    }
+    this._render();
+  }
+  _people() {
+    // Ignore remembered people who have since left the family.
+    const ids = this._data.members.map((m) => m.id);
+    return (this._filters.people || []).filter((id) => id === "none" || ids.includes(id));
+  }
+  _calendarFilter() {
+    return this._data.calendars.some((c) => c.id === this._filters.calendar) ? this._filters.calendar : "";
+  }
+  _membersOf(event) {
+    return this._data.members.filter((m) => event.assignee_ids.includes(m.id));
+  }
+  _itemsByDay() {
+    const people = this._people();
+    const calendar = this._calendarFilter();
+    const days = {};
+    const { start, days: count } = this._range();
+    const end = addDays(start, count);
+    const put = (day, item) => {
+      if (day >= start && day < end) (days[day] ||= []).push(item);
+    };
+    for (const event of this._data.events) {
+      const members = this._membersOf(event);
+      const wanted = members.length ? members.some((m) => people.includes(m.id)) : people.includes("none");
+      if (people.length && !wanted) continue;
+      if (calendar && event.calendar_id !== calendar) continue;
+      const first = event.start.slice(0, 10);
+      let last = event.end.slice(0, 10);
+      if (last > first && (event.all_day || event.end.slice(11, 16) === "00:00")) last = addDays(last, -1);
+      const from = first < start ? start : first;
+      for (let day = from; day <= last && day < end; day = addDays(day, 1)) {
+        put(day, { event, members, day, sort: event.all_day || day > first ? "" : event.start.slice(11, 16) });
+      }
+    }
+    if (this._filters.meals) {
+      for (const meal of this._data.meals) put(meal.date, { meal, day: meal.date, sort: "~" });
+    }
+    Object.values(days).forEach((list) => list.sort((a, b) => (a.sort < b.sort ? -1 : a.sort > b.sort ? 1 : 0)));
+    return days;
+  }
+  _formKey() {
+    return this._mode === "add" ? `add:${this._formId || 0}` : `browse:${this._view}`;
+  }
+  _render() {
+    if (!this._config) return;
+    let body;
+    if (!this._data) body = this._loadError ? "" : `<p class="muted">Loading…</p>`;
+    else if (this._mode === "add") body = this._formHtml();
+    else body = this._browseHtml();
+    const error = this._loadError
+      ? `<div class="error" role="alert">${esc(this._loadError)}</div><button class="flat" id="retry">Try again</button>`
+      : "";
+    this._paint(`<style>${BASE_CSS}
+      ha-card { container-type: inline-size; }
+      .grow { flex:1; min-width: 120px; }
+      .filters { margin: 12px 0; }
+      .chip { display:inline-flex; align-items:center; gap:6px; background:transparent; color:var(--primary-text-color); border:1px solid var(--divider-color); }
+      .chip[aria-pressed="true"] { background:var(--secondary-background-color); border-color:var(--primary-color); font-weight:500; }
+      .dot { width:10px; height:10px; border-radius:50%; background:var(--c, var(--primary-color)); flex:none; }
+      .grid { display:grid; grid-template-columns:repeat(7, minmax(0,1fr)); gap:2px; }
+      .wd { text-align:center; padding:4px 0; }
+      .day { display:flex; flex-direction:column; align-items:stretch; gap:2px; min-height:84px; padding:4px; border-radius:8px; text-align:left;
+        background:transparent; color:var(--primary-text-color); border:1px solid var(--divider-color); overflow:hidden; }
+      .day.out { opacity:.5; }
+      .day.today .num { color:var(--primary-color); font-weight:700; }
+      .day[aria-pressed="true"] { border-color:var(--primary-color); box-shadow:inset 0 0 0 1px var(--primary-color); }
+      .pills { display:flex; flex-direction:column; gap:2px; min-width:0; }
+      .extra { font-size:.75em; }
+      .pill { font-size:.75em; line-height:1.4; padding:0 4px; border-left:3px solid var(--c, var(--primary-color)); border-radius:3px;
+        background:var(--secondary-background-color); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+      h3 { margin:16px 0 4px; font-size:1em; font-weight:500; }
+      .item { border-bottom:1px solid var(--divider-color); }
+      .item summary { display:flex; gap:8px; align-items:center; flex-wrap:wrap; padding:10px 4px; cursor:pointer; }
+      .item .when { min-width:84px; }
+      .item .more { padding:0 4px 12px; white-space:pre-line; overflow-wrap:anywhere; }
+      .field { display:block; margin:10px 0 4px; font-size:.9em; color:var(--secondary-text-color); }
+      .wide { width:100%; }
+      .drop { position:relative; }
+      .drop > summary { border:1px solid var(--divider-color); border-radius:8px; padding:8px 12px; cursor:pointer; }
+      .drop .menu { border:1px solid var(--divider-color); border-radius:8px; margin-top:4px; padding:4px; max-height:240px; overflow:auto; }
+      .check { display:flex; align-items:center; gap:8px; padding:8px; cursor:pointer; min-height:36px; box-sizing:border-box; }
+      .check input { min-height:0; width:18px; height:18px; margin:0; }
+      [hidden] { display:none !important; }
+      @container (max-width: 520px) {
+        .day { min-height:52px; }
+        .pills { flex-direction:row; flex-wrap:wrap; }
+        .pill { width:8px; height:8px; padding:0; border:0; border-radius:50%; background:var(--c, var(--primary-color)); font-size:0; }
+        .pills .extra { display:none; }
+      }
+    </style><ha-card>${this._headerHtml()}${this._message()}${error}${body}</ha-card>`);
+    this._bind();
+  }
+  _headerHtml() {
+    const title = esc(this._config.title || "Calendar");
+    if (this._mode === "add") return `<h2>${title}</h2>`;
+    const month = this._cursor ? this._label(this._cursor, { month: "long", year: "numeric" }) : "";
+    return `<div class="row"><h2 class="grow">${title} <span class="muted">${esc(month)}</span></h2>
+      <button class="flat" id="prev" aria-label="Earlier">‹</button><button class="flat" id="today">Today</button>
+      <button class="flat" id="next" aria-label="Later">›</button>
+      <button class="flat" id="view">${this._view === "month" ? "Agenda" : "Month"}</button>
+      <button id="add" ${this._data ? "" : "disabled"}>Add event</button></div>`;
+  }
+  _browseHtml() {
+    const people = this._people();
+    const calendar = this._calendarFilter();
+    const chip = (id, label, color) =>
+      `<button class="chip" id="person-${esc(id)}" data-person="${esc(id)}" aria-pressed="${people.includes(id)}">
+        <span class="dot" style="--c:${safeColor(color)}"></span>${esc(label)}</button>`;
+    const filters = `<div class="row filters" role="group" aria-label="Filters">
+      ${this._data.members.map((m) => chip(m.id, m.name, m.color)).join("")}
+      ${chip("none", "Unassigned", null)}
+      <button class="chip" id="meals" aria-pressed="${this._filters.meals}">🍽 Meal plan</button>
+      ${
+        this._data.calendars.length > 1
+          ? `<select id="calendar" data-live aria-label="Calendar"><option value="">All calendars</option>${this._data.calendars
+              .map((c) => `<option value="${esc(c.id)}" ${c.id === calendar ? "selected" : ""}>${esc(c.name)}</option>`)
+              .join("")}</select>`
+          : ""
+      }
+      ${people.length || calendar ? `<button class="flat" id="clear">Show everyone</button>` : ""}
+    </div>`;
+    const items = this._itemsByDay();
+    if (this._view === "month") return filters + this._monthHtml(items) + this._dayHtml(this._day, items[this._day] || []);
+    const days = Object.keys(items).sort();
+    return filters + (days.map((d) => this._dayHtml(d, items[d])).join("") || `<p class="muted">Nothing on these days.</p>`);
+  }
+  _monthHtml(items) {
+    const { start, days } = this._range();
+    const today = this._today();
+    const month = this._cursor.slice(0, 7);
+    const cells = [];
+    for (let i = 0; i < 7; i++) {
+      cells.push(`<div class="wd muted">${esc(this._label(addDays(start, i), { weekday: "short" }))}</div>`);
+    }
+    for (let i = 0; i < days; i++) {
+      const day = addDays(start, i);
+      const list = items[day] || [];
+      const pills = list
+        .slice(0, 3)
+        .map((it) => `<span class="pill" style="--c:${this._itemColor(it)}">${esc(this._itemTitle(it))}</span>`)
+        .join("");
+      const extra = list.length > 3 ? `<span class="muted extra">+${list.length - 3}</span>` : "";
+      const name = `${this._label(day, { weekday: "long", day: "numeric", month: "long" })}, ${list.length} item${list.length === 1 ? "" : "s"}`;
+      cells.push(`<button class="day ${day.startsWith(month) ? "" : "out"} ${day === today ? "today" : ""}" id="day-${day}" data-day="${day}"
+        aria-pressed="${day === this._day}" aria-label="${esc(name)}"><span class="num">${Number(day.slice(8))}</span><span class="pills">${pills}${extra}</span></button>`);
+    }
+    return `<div class="grid">${cells.join("")}</div>`;
+  }
+  _itemTitle(item) {
+    if (item.meal) return `🍽 ${item.meal.slot ? `${item.meal.slot}: ` : ""}${item.meal.name}`;
+    return `${item.event.emoji ? `${item.event.emoji} ` : ""}${item.event.summary}`;
+  }
+  _itemColor(item) {
+    return item.meal ? "var(--warning-color, #ffa600)" : safeColor(item.members[0]?.color);
+  }
+  _dayHtml(day, items) {
+    const rows = items.map((item) => {
+      const title = `<span class="grow">${esc(this._itemTitle(item))}</span>`;
+      if (item.meal) {
+        const open =
+          item.meal.recipe_id && canOpenRecipe(this._config.recipes_path)
+            ? `<button class="flat" data-recipe="${esc(item.meal.recipe_id)}">Open recipe</button>`
+            : "";
+        return `<details class="item" id="item-${esc(item.meal.id)}"><summary><span class="dot" style="--c:${this._itemColor(item)}"></span>
+          <span class="when muted">Meal</span>${title}</summary><div class="more">${item.meal.note ? `${esc(item.meal.note)}<br>` : ""}${
+            open || (item.meal.note ? "" : `<span class="muted">No note</span>`)
+          }</div></details>`;
+      }
+      const { event, members } = item;
+      const started = event.start.slice(0, 10) < day;
+      const when = event.all_day ? "All day" : started ? "Continues" : this._time(event.start);
+      const calendar = this._data.calendars.find((c) => c.id === event.calendar_id);
+      const line = (label, value) => (value ? `<div><span class="muted">${label}:</span> ${esc(value)}</div>` : "");
+      const span = event.all_day
+        ? ""
+        : `${this._label(event.start.slice(0, 10), { dateStyle: "medium" })} ${this._time(event.start)} – ${
+            event.end.slice(0, 10) === event.start.slice(0, 10) ? "" : `${this._label(event.end.slice(0, 10), { dateStyle: "medium" })} `
+          }${this._time(event.end)}`;
+      const more = [
+        line("When", span),
+        line("For", members.map((m) => m.name).join(", ") || "Nobody in particular"),
+        line("Where", event.location),
+        line("Calendar", calendar?.name),
+        line("Repeats", event.recurring ? "Yes" : ""),
+        line("Notes", event.description),
+      ].join("");
+      return `<details class="item" id="item-${esc(event.id)}-${day}"><summary><span class="dot" style="--c:${this._itemColor(item)}"></span>
+        <span class="when muted">${esc(when)}</span>${title}<span class="muted">${esc(members.map((m) => m.name).join(", "))}</span></summary>
+        <div class="more">${more}</div></details>`;
+    });
+    return `<h3>${esc(this._label(day, { weekday: "long", day: "numeric", month: "long" }))}</h3>${
+      rows.join("") || `<p class="muted">Nothing here.</p>`
+    }`;
+  }
+  _formHtml() {
+    const day = this._day || this._today();
+    const preselected = this._people();
+    const members = this._data.members
+      .map(
+        (m) => `<label class="check"><input type="checkbox" id="who-${esc(m.id)}" data-member="${esc(m.id)}" ${
+          preselected.includes(m.id) ? "checked" : ""
+        }><span class="dot" style="--c:${safeColor(m.color)}"></span>${esc(m.name)}</label>`
+      )
+      .join("");
+    const calendars = this._data.calendars.filter((c) => c.accepts_new_events);
+    return `<form id="form">
+      <div class="row"><button type="button" class="flat" id="cancel">← Back</button><strong>New event</strong></div>
+      <label class="field" for="e-title">Title</label><input class="wide" id="e-title" required>
+      <span class="field">Who's it for?</span>
+      ${
+        members
+          ? `<details class="drop" id="e-who"><summary id="e-who-label"></summary><div class="menu">${members}</div></details>`
+          : `<p class="muted">Skylight doesn't list any family members.</p>`
+      }
+      <label class="check"><input type="checkbox" id="e-allday"> All day</label>
+      <label class="field" for="e-start">Starts</label>
+      <div class="row"><input type="date" id="e-start" value="${day}" required><input type="time" id="e-start-time" aria-label="Start time" value="09:00"></div>
+      <label class="field" for="e-end">Ends</label>
+      <div class="row"><input type="date" id="e-end" value="${day}" required><input type="time" id="e-end-time" aria-label="End time" value="10:00"></div>
+      <label class="field" for="e-repeat">Repeats</label>
+      <select class="wide" id="e-repeat">${REPEATS.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select>
+      ${
+        calendars.length
+          ? `<label class="field" for="e-calendar">Calendar</label><select class="wide" id="e-calendar"><option value="">Skylight default</option>${calendars
+              .map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`)
+              .join("")}</select>`
+          : ""
+      }
+      <label class="field" for="e-location">Location</label><input class="wide" id="e-location">
+      <label class="field" for="e-notes">Notes</label><textarea id="e-notes"></textarea>
+      <div class="row" style="margin-top:12px"><button type="submit" ${this._busy ? "disabled" : ""}>${this._busy ? "Adding…" : "Add event"}</button></div>
+    </form>`;
+  }
+  _bind() {
+    const $ = (id) => this.shadowRoot.getElementById(id);
+    const on = (id, fn) => $(id)?.addEventListener("click", fn);
+    const all = (selector, fn) => this.shadowRoot.querySelectorAll(selector).forEach((el) => el.addEventListener("click", () => fn(el)));
+    const move = (n) => {
+      if (n === 0) this._cursor = this._day = this._today();
+      else if (this._view === "agenda") this._cursor = this._day = addDays(this._cursor, n * this._agendaDays());
+      else this._cursor = this._day = addMonths(this._cursor, n);
+      this._msg = null;
+      this._render();
+      this._load();
+    };
+    on("prev", () => move(-1));
+    on("next", () => move(1));
+    on("today", () => move(0));
+    on("retry", () => this._load());
+    on("view", () => {
+      this._view = this._view === "month" ? "agenda" : "month";
+      this._cursor = this._day;
+      this._render();
+      this._load();
+    });
+    on("add", () => {
+      this._mode = "add";
+      this._formId = (this._formId || 0) + 1;
+      this._msg = null;
+      this._render();
+      $("e-title")?.focus();
+    });
+    all("[data-person]", (el) => {
+      const people = this._people();
+      const id = el.dataset.person;
+      this._filters.people = people.includes(id) ? people.filter((p) => p !== id) : [...people, id];
+      this._saveFilters();
+    });
+    on("meals", () => {
+      this._filters.meals = !this._filters.meals;
+      this._saveFilters();
+    });
+    $("calendar")?.addEventListener("change", (e) => {
+      this._filters.calendar = e.target.value;
+      this._saveFilters();
+    });
+    on("clear", () => {
+      this._filters.people = [];
+      this._filters.calendar = "";
+      this._saveFilters();
+    });
+    all("[data-day]", (el) => {
+      this._day = el.dataset.day;
+      this._render();
+    });
+    all("[data-recipe]", (el) => openRecipe(el.dataset.recipe, this._config.recipes_path));
+    this._bindForm($);
+  }
+  _bindForm($) {
+    const form = $("form");
+    if (!form) return;
+    const checked = () => [...this.shadowRoot.querySelectorAll("[data-member]:checked")].map((el) => el.dataset.member);
+    const names = () => this._data.members.filter((m) => checked().includes(m.id)).map((m) => m.name);
+    const sync = () => {
+      if ($("e-who-label")) $("e-who-label").textContent = names().join(", ") || "Choose people";
+      $("e-start-time").hidden = $("e-end-time").hidden = $("e-allday").checked;
+    };
+    sync();
+    form.addEventListener("change", sync);
+    $("e-start").addEventListener("change", () => {
+      if ($("e-end").value < $("e-start").value) $("e-end").value = $("e-start").value;
+    });
+    $("cancel").addEventListener("click", () => {
+      this._mode = "browse";
+      this._msg = null;
+      this._render();
+    });
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      if (this._busy) return;
+      const value = (id) => $(id)?.value.trim() || "";
+      const [start, end] = [value("e-start"), value("e-end")];
+      const data = { summary: value("e-title") };
+      const fail = (text) => {
+        this._msg = { ok: false, text };
+        this._render();
+      };
+      if (!data.summary) return fail("Give the event a title");
+      if ($("e-allday").checked) {
+        if (end < start) return fail("The event has to end after it starts");
+        // Home Assistant's all-day end is the day after the last day.
+        Object.assign(data, { start_date: start, end_date: addDays(end, 1) });
+      } else {
+        const [from, to] = [`${start} ${value("e-start-time")}`, `${end} ${value("e-end-time")}`];
+        if (!value("e-start-time") || !value("e-end-time")) return fail("Set a start and end time, or choose All day");
+        if (to <= from) return fail("The event has to end after it starts");
+        Object.assign(data, { start_date_time: `${from}:00`, end_date_time: `${to}:00` });
+      }
+      const people = names();
+      if (checked().length) data.assignees = checked();
+      for (const [key, id] of [["calendar", "e-calendar"], ["rrule", "e-repeat"], ["location", "e-location"], ["description", "e-notes"]]) {
+        if (value(id)) data[key] = value(id);
+      }
+      return this._run(`Added "${data.summary}"${people.length ? ` for ${people.join(", ")}` : ""}`, async () => {
+        await this._service("create_event", data, true);
+        this._mode = "browse";
+        this._cursor = this._day = start;
+      });
+    });
+  }
+}
+
+// ── Add recipe card ──────────────────────────────────────────────────────
+
+const ADD_TABS = [
+  ["link", "From a link"],
+  ["photo", "From a photo"],
+  ["describe", "Describe it"],
+  ["manual", "Write it"],
+];
+
+class SkylightAddRecipeCard extends SkylightBase {
+  static needsEntity = false;
+  constructor() {
+    super();
+    this._tab = "link";
+    this._info = null;
+    this._loadFailed = false;
+    this._file = null;
+    this._created = [];
+    this._formId = 0;
+  }
+  static getStubConfig() {
+    return {};
+  }
+  getCardSize() {
+    return 4;
+  }
+  set hass(hass) {
+    const first = !this._hass;
+    this._hass = hass;
+    if (first) this._load();
+  }
+  async _load() {
+    if (!this._hass || !this._config) return;
+    try {
+      this._info = (await this._service("list_recipes", {}, true)).response;
+    } catch (err) {
+      // Not knowing isn't a reason to hide anything: the action reports problems.
+      this._loadFailed = true;
+      if (!this._info) this._msg = { ok: false, text: `Couldn't reach Skylight: ${err?.message || err}` };
+    }
+    this._render();
+  }
+  _slots() {
+    return this._info?.meal_slots || [];
+  }
+  _sidekick() {
+    // `sidekick: true | false` overrides what Skylight says. Unknown counts as available.
+    if (typeof this._config.sidekick === "boolean") return this._config.sidekick;
+    return this._info?.sidekick_available !== false;
+  }
+  _formKey() {
+    return `${this._activeTab()}:${this._formId}`;
+  }
+  _activeTab() {
+    return this._sidekick() ? this._tab : "manual";
+  }
+  _render() {
+    if (!this._config) return;
+    const ready = this._info || this._loadFailed;
+    const tab = this._activeTab();
+    const tabs = this._sidekick()
+      ? `<div class="row tabs" role="group" aria-label="How to add it">${ADD_TABS.map(
+          ([id, label]) =>
+            `<button class="chip" data-tab="${id}" aria-pressed="${id === tab}" ${this._busy ? "disabled" : ""}>${label}</button>`
+        ).join("")}</div>`
+      : `<p class="muted">Sidekick needs Skylight Plus, which this account doesn't have. You can still write recipes yourself.</p>`;
+    const created =
+      canOpenRecipe(this._config.recipes_path) && this._created.length
+        ? `<div class="row">${this._created
+            .map((r) => `<button class="flat" data-recipe="${esc(r.id)}">Open ${esc(r.name)}</button>`)
+            .join("")}</div>`
+        : "";
+    this._paint(`<style>${BASE_CSS}
+      .tabs { margin-bottom: 8px; }
+      .chip { background:transparent; color:var(--primary-text-color); border:1px solid var(--divider-color); }
+      .chip[aria-pressed="true"] { background:var(--secondary-background-color); border-color:var(--primary-color); font-weight:500; }
+      label { display:block; margin: 10px 0 4px; font-size:.9em; color: var(--secondary-text-color); }
+      .wide { width:100%; }
+    </style><ha-card><h2>${esc(this._config.title || "Add recipe")}</h2>${this._message()}${created}
+      ${ready ? `${tabs}${this._formHtml(tab)}` : `<p class="muted">Loading…</p>`}</ha-card>`);
+    this._bind();
+  }
+  _formHtml(tab) {
+    const slots = this._slots();
+    const slot = slots.length
+      ? `<label for="r-slot">Meal slot</label><select class="wide" id="r-slot"><option value="">Any</option>${slots
+          .map((s) => `<option>${esc(s)}</option>`)
+          .join("")}</select>`
+      : "";
+    const fields = {
+      link: `<label for="r-url">Recipe page</label><input class="wide" id="r-url" type="url" placeholder="https://">`,
+      photo: `<label for="r-photo">Photo of the recipe</label><input class="wide" id="r-photo" type="file" accept="image/*">
+        ${this._file ? `<p class="muted">Chosen: ${esc(this._file.name)}</p>` : ""}`,
+      describe: `<label for="r-prompt">What would you like to cook?</label>
+        <textarea id="r-prompt" placeholder="A quick vegetarian pasta with whatever's in season"></textarea>
+        <label for="r-servings">Servings</label><input id="r-servings" type="number" min="1" max="30" placeholder="4">
+        <label for="r-traits">Must be (separate with commas)</label><input class="wide" id="r-traits" placeholder="kid-friendly, 30 minutes">`,
+      manual: `<label for="r-name">Name</label><input class="wide" id="r-name">
+        <label for="r-ing">Ingredients (one per line)</label><textarea id="r-ing"></textarea>
+        <label for="r-steps">Instructions (one step per line)</label><textarea id="r-steps"></textarea>`,
+    }[tab];
+    const ai = tab !== "manual";
+    const action = this._busy ? (ai ? "Sidekick is working…" : "Saving…") : ai ? "Add with Sidekick" : "Save recipe";
+    return `<form id="form" novalidate>${fields}${slot}
+      <div class="row" style="margin-top:12px"><button type="submit" ${this._busy ? "disabled" : ""}>${action}</button></div>
+      ${ai ? `<p class="muted">Sidekick is part of Skylight Plus. It can take a minute or two.</p>` : ""}</form>`;
+  }
+  async _upload(file) {
+    const form = new FormData();
+    form.append("file", file);
+    const resp = await this._hass.fetchWithAuth("/api/file_upload", { method: "POST", body: form });
+    if (resp.status === 413) throw new Error("That photo is too large");
+    if (!resp.ok) throw new Error(`Couldn't upload the photo (${resp.status})`);
+    return (await resp.json()).file_id;
+  }
+  // The action to run and its data, or a string saying what's missing.
+  _requestFor(tab, value) {
+    if (tab === "link") return value("r-url") ? ["import_recipe_from_url", { url: value("r-url") }] : "Paste a recipe link";
+    if (tab === "photo") return this._file ? ["import_recipe_from_photo", {}] : "Choose a photo";
+    if (tab === "describe") {
+      if (!value("r-prompt")) return "Say what you'd like to cook";
+      const data = { prompt: value("r-prompt") };
+      if (value("r-servings")) data.servings = Number(value("r-servings"));
+      const traits = value("r-traits").split(",").map((t) => t.trim()).filter(Boolean);
+      if (traits.length) data.dish_traits = traits;
+      return ["generate_recipe", data];
+    }
+    if (!value("r-name")) return "Give the recipe a name";
+    const lines = (id) => value(id).split("\n").map((s) => s.trim()).filter(Boolean);
+    return ["create_recipe", { name: value("r-name"), ingredients: lines("r-ing"), instructions: lines("r-steps") }];
+  }
+  _bind() {
+    const $ = (id) => this.shadowRoot.getElementById(id);
+    this.shadowRoot.querySelectorAll("[data-tab]").forEach((el) =>
+      el.addEventListener("click", () => {
+        this._tab = el.dataset.tab;
+        this._msg = null;
+        this._created = [];
+        this._render();
+      })
+    );
+    this.shadowRoot
+      .querySelectorAll("[data-recipe]")
+      .forEach((el) => el.addEventListener("click", () => openRecipe(el.dataset.recipe, this._config.recipes_path)));
+    $("r-photo")?.addEventListener("change", (e) => {
+      this._file = e.target.files[0] || null;
+      this._render();
+    });
+    $("form")?.addEventListener("submit", (e) => {
+      e.preventDefault();
+      if (this._busy) return;
+      const tab = this._activeTab();
+      const request = this._requestFor(tab, (id) => $(id)?.value.trim() || "");
+      this._created = [];
+      if (typeof request === "string") {
+        this._msg = { ok: false, text: request };
+        this._render();
+        return;
+      }
+      const [service, data] = request;
+      if ($("r-slot")?.value) data.meal_slot = $("r-slot").value;
+      this._run(undefined, async () => {
+        if (tab === "photo") data.upload_id = await this._upload(this._file);
+        const result = (await this._service(service, data, true))?.response || {};
+        this._formId += 1; // start the next recipe with an empty form
+        this._file = null;
+        if (tab === "manual") {
+          if (result.recipe_id) this._created = [{ id: result.recipe_id, name: data.name }];
+          return `Added "${data.name}"`;
+        }
+        if (result.finished === false) return "Sidekick is still working. The recipe will appear in your Recipe Box when it's done.";
+        this._created = (result.created_items || [])
+          .filter((i) => String(i.type).includes("recipe"))
+          .map((i) => ({ id: String(i.id), name: i.summary || "recipe" }));
+        return this._created.length
+          ? `Added ${this._created.map((r) => `"${r.name}"`).join(", ")}`
+          : "Sidekick has finished. Check your Recipe Box.";
+      });
+    });
+  }
+}
+
+for (const [name, card] of [
+  ["skylight-recipe-card", SkylightRecipeCard],
+  ["skylight-meal-plan-card", SkylightMealPlanCard],
+  ["skylight-calendar-card", SkylightCalendarCard],
+  ["skylight-add-recipe-card", SkylightAddRecipeCard],
+]) {
+  if (!customElements.get(name)) customElements.define(name, card);
+}
 
 window.customCards = window.customCards || [];
 window.customCards.push(
-  { type: "skylight-recipe-card", name: "Skylight recipes", description: "Browse, edit and plan Skylight recipes." },
+  { type: "skylight-calendar-card", name: "Skylight calendar", description: "Family calendar with people and meal filters. Choose who new events are for." },
+  { type: "skylight-recipe-card", name: "Skylight recipes", description: "Browse your recipes, each on its own page." },
+  { type: "skylight-add-recipe-card", name: "Skylight add recipe", description: "Add a recipe from a link, a photo or a description with Sidekick, or write it yourself." },
   { type: "skylight-meal-plan-card", name: "Skylight meal plan", description: "Weekly Skylight meal plan." }
 );

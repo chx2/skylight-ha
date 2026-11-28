@@ -11,11 +11,12 @@ Two parts:
 
 | Check | What it covers |
 |---|---|
-| `pytest` (113 tests, about 92% coverage) | Parsing; API request bodies, token refresh, ETag caching and S3 signing; password sign-in; config, reauth and options flows; setup and every entity; calendar create, update and delete (including recurrence scopes); meal plan; Recipe Box; chores; rewards; lists; every action; Sidekick polling; uploads; diagnostics redaction; migration from the old integration |
+| `pytest` | Parsing; API request bodies, token refresh, ETag caching and S3 signing; password sign-in; config, reauth and options flows; setup and every entity; calendar create, update and delete (including recurrence scopes); meal plan; Recipe Box; chores; rewards; lists; every action; Sidekick polling; uploads; diagnostics redaction; migration from the old integration |
 | `ruff` | Lint and formatting |
 | `hassfest` | Home Assistant's validator for manifest, `services.yaml`, translations and config flow |
 | HACS action | HACS repository rules (needs the repository on GitHub) |
 | Generated-files check | `services.yaml` and `strings.json` match `scripts/gen_strings.py` |
+| `scripts/check_version.py` | `manifest.json`, `pyproject.toml` and the newest changelog entry have the same version |
 | `node --check` | The dashboard cards parse |
 
 The workflow is `.github/workflows/ci.yml`. It runs on pushes to `main`, on pull requests, and on demand from the Actions tab.
@@ -42,13 +43,18 @@ py -3 scripts/gen_strings.py
 
 ### Card harness
 
-`tests/frontend/cards.html` renders both dashboard cards against a fake Home Assistant and prints every call they make. Serve the repository folder and open the page:
+`tests/frontend/cards.html` renders all the dashboard cards against a fake Home Assistant and prints every call they make. Serve the repository folder and open the page:
 
 ```powershell
 py -3 -m http.server 8765
 ```
 
 Then go to `http://localhost:8765/tests/frontend/cards.html`.
+
+- Add `?sidekick=no` or `?sidekick=unknown` to see the add recipe card without Plus, or when Skylight doesn't say.
+- Add `?skylight_recipe=501` to open a recipe's page directly.
+- To make the next action fail, run `failNext = "Some error"` in the browser console. Check that forms keep what you typed.
+- Check phone width and dark mode too. The page follows your browser's dark mode setting.
 
 ---
 
@@ -118,7 +124,8 @@ Use the calendar panel (sidebar → Calendar) or a Calendar card.
 | 4.7 | Create a **weekly** `HA Test 3`. Then edit one occurrence and choose **this event only** | Only that week changes | 🟡 |
 | 4.8 | On `HA Test 3`, delete **this and future events** from a later occurrence | Earlier weeks remain | 🟡 |
 | 4.9 | Create `HA Test 4` on a **Google/iCloud** calendar entity | Appears in Google/iCloud too | 🟡 |
-| 4.10 | Delete all `HA Test` events | Removed from the frame | ✅ |
+| 4.10 | `skylight.create_event` for `HA Test 5`, with two names in `assignees` | On the frame, for **both** people; the response has its `event_id` | 🟡 |
+| 4.11 | Delete all `HA Test` events | Removed from the frame | ✅ |
 
 ### 5. Recipes
 
@@ -146,7 +153,10 @@ Run these from Developer tools → Actions with **Return response** ticked. Each
 | 6.3 | `skylight.generate_recipe` with `prompt: quick vegetarian pasta` | A new recipe | 🟡 |
 | 6.4 | `skylight.generate_meal_plan` with `meal_slot: Dinner`, `days: 2` | Two dinners planned | 🟡 |
 
-For each, **write down the `status` value in the response**. If a job never finishes, or the recipe only appears as a draft waiting for approval in the app, tell me the status text. The integration has to recognise Skylight's finished and failed values, and those need confirming.
+| 6.5 | `skylight.list_recipes`, and look at `sidekick_available` | `true` with Plus, `false` without. If it's empty, Skylight's Plus reply has a different format; report that | 🟡 |
+| 6.6 | Add recipe card → **From a photo**, on your phone | The recipe appears in the Recipe Box | 🟡 |
+
+For 6.1 to 6.4, **write down the `status` value in the response**. If a job never finishes, or the recipe only appears as a draft waiting for approval in the app, tell me the status text. The integration has to recognise Skylight's finished and failed values, and those need confirming.
 
 ### 7. Chores, Task Box, rewards, lists
 
@@ -171,7 +181,7 @@ For each, **write down the `status` value in the response**. If a job never fini
 
 ### 9. Dashboard cards
 
-Edit a dashboard → **Add card** → search for **Skylight**. Both cards appear in the picker. If they don't, refresh the browser with Ctrl+F5.
+Edit a dashboard → **Add card** → search for **Skylight**. All four cards appear in the picker. If they don't, refresh the browser with Ctrl+F5.
 
 ```yaml
 type: custom:skylight-recipe-card
@@ -186,9 +196,23 @@ recipe_entity: todo.<frame>_recipe_box
 meal_slot_entity: select.<frame>_meal_slot
 ```
 
+```yaml
+type: custom:skylight-calendar-card
+```
+
+```yaml
+type: custom:skylight-add-recipe-card
+```
+
+- [ ] **Calendar card, adding events:** **Who's it for?** lists everyone on the frame. Add `HA Test 6` for two people, and an all-day `HA Test 7` lasting two days. Both show the right days and people here and on the frame. Delete them afterwards from Home Assistant's Calendar page.
+- [ ] **Calendar card, filters:** try each person, **Unassigned**, **Meal plan** and a connected calendar. Reload the page: your filters are still set.
+- [ ] **Calendar card, dates:** go forward six months. Events there still load.
+- [ ] **Recipe pages:** open a recipe, use **‹** and **›**, then your phone's back button, which returns to the list. Reload on a recipe's page: the same recipe opens.
+- [ ] **Open recipe:** put the calendar card on a different view from the recipe card and set `recipes_path`. **Open recipe** on a meal goes to that recipe's page.
+- [ ] **Add recipe card:** try all four ways to add a recipe. Leave the link empty once to see the error.
 - [ ] **Recipe card:** search, open a recipe, **Add to grocery list**, **Plan**, **Edit** then **Save**, and **Import URL**.
 - [ ] **Meal plan card:** move between weeks, **+** to add a recipe or a free-text meal, **×** to remove.
-- [ ] Both look right on your phone (Companion app) and in dark mode.
+- [ ] They all look right on your phone (Companion app) and in dark mode.
 
 ### 10. Sign-in and options
 

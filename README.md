@@ -62,10 +62,12 @@ If Skylight changes its sign-in page and direct sign-in fails, setup shows a lin
 
 Entity IDs below assume a frame named **Family** and a family member named **Alex**. Look up yours under **Settings → Devices & services → Skylight → your frame**.
 
-1. **Add the two Skylight cards** to a dashboard (edit dashboard → **Add card** → search "Skylight"):
-   - **Skylight recipes**: browse, search, edit and plan recipes, and add their ingredients to your grocery list.
+1. **Add the Skylight cards** to a dashboard (edit dashboard → **Add card** → search "Skylight"):
+   - **Skylight calendar**: your family calendar, with filters for people and meals. Choose who new events are for from a dropdown.
+   - **Skylight recipes**: each recipe on its own page. Search, edit and plan recipes, and add their ingredients to your grocery list.
+   - **Skylight add recipe**: add a recipe from a link, a photo or a description with Sidekick, or write it yourself.
    - **Skylight meal plan**: a week grid of meals you can add to and clear.
-2. **Add a calendar card** with `calendar.family_calendar` (turn on **Show add event** so you can add events from it) and a **to-do list card** for `todo.family_grocery` (or whatever your grocery list is called).
+2. **Add a to-do list card** for `todo.family_grocery` (or whatever your grocery list is called).
 3. Try it out: tick a recipe in the **Recipe Box** list. Its ingredients appear on your Skylight grocery list a moment later.
 
 The [example dashboard](#example-dashboard) puts all of this on one page.
@@ -79,6 +81,30 @@ The [example dashboard](#example-dashboard) puts all of this on one page.
 | `calendar.family_calendar` | Every event on the frame. New events go to your Skylight default calendar. |
 | `calendar.family_<calendar name>` | One per connected calendar (Google, iCloud, Skylight). New events here also land in Google or iCloud. Read-only feeds, such as holidays, can't be edited. |
 | `calendar.family_alex_calendar` | Only the events Alex is on. |
+
+#### The Skylight calendar card
+
+Use this card to choose people when you add an event. It needs no settings:
+
+```yaml
+type: custom:skylight-calendar-card
+# Everything below is optional
+title: Family calendar
+default_view: month             # or agenda
+days: 14                        # how many days the agenda shows (up to 60)
+people: [Alex]                  # who to show at first; default: everyone
+show_meals: true                # whether meals are shown at first
+recipes_path: /family/recipes   # the dashboard view with your recipe card
+```
+
+- **Add event** opens a form where **Who's it for?** lists your Skylight family members. Tick as many as you like, or none.
+- **Filters:** tap people to show only their events, and tap again to remove them. With nobody chosen, everyone's events are shown. **Unassigned** shows events that aren't for anyone in particular. **Meal plan** shows or hides meals, whoever you've chosen. If you have more than one connected calendar, you can also show just one.
+- Each browser remembers its filters. Changing `people` or `show_meals` resets them.
+- **Open recipe** appears on meals with a recipe when the recipe card is on the same view, or `recipes_path` is set.
+- To edit or delete events, use Home Assistant's Calendar page. To change who an existing event is for, use `skylight.set_event_assignees`.
+- The card refreshes every 5 minutes, and straight after you add an event. Add `config_entry_id` if you have several frames.
+
+#### Home Assistant's own calendar
 
 **Adding events.** Use either of these:
 
@@ -102,8 +128,20 @@ Pick the calendar in the event dialog. Where the event goes depends on the calen
 | A person's calendar | Is assigned to that person |
 | Meal plan | Plans a meal: name it `Dinner: Tacos` (see [meal planning](#meal-planning)) |
 
-**Assigning people.** Home Assistant's event editor has no "who is this for" field, so there are two ways to do it:
+**Assigning people.** Home Assistant's event editor has no "who is this for" field, and typing names in the description doesn't assign anyone. Use one of these instead:
 
+- **Add the event with the Skylight calendar card**, or the `skylight.create_event` action:
+
+  ```yaml
+  action: skylight.create_event
+  data:
+    summary: Picnic
+    start_date_time: "2026-12-05 12:00:00"
+    end_date_time: "2026-12-05 14:00:00"
+    assignees: [Alex, Sam]
+  ```
+
+  For an all-day event, use `start_date` and `end_date`. `end_date` is the day **after** the last day.
 - **Create the event on that person's calendar.** An event created on `calendar.family_alex_calendar` is assigned to Alex.
 - **Use the `skylight.set_event_assignees` action** for an existing event, or to assign several people:
 
@@ -126,6 +164,31 @@ Each event's description ends with a read-only line such as **— Assigned to: A
 - **The meal plan card** is the quickest way to fill a week: click **+** in a slot, type a recipe or any meal name, and click **Add**.
 
 ### Recipes
+
+#### Recipe pages
+
+The **Skylight recipes** card gives each recipe its own page, with no checkboxes to tap by accident:
+
+```yaml
+type: custom:skylight-recipe-card
+entity: todo.family_recipe_box
+meal_slot_entity: select.family_meal_slot   # optional: adds "Plan this recipe"
+```
+
+Tap a recipe to open its page. **‹** and **›** move through your recipes, or through your search results if you've searched. **← All recipes** or your device's back button takes you back to the list. Each page has its own address, so you can bookmark it. For the most room, put the card on its own view of type **Panel**.
+
+#### Adding recipes
+
+```yaml
+type: custom:skylight-add-recipe-card
+# Everything below is optional
+sidekick: true                  # true or false; default: ask Skylight
+recipes_path: /family/recipes   # the dashboard view with your recipe card
+```
+
+Choose **From a link**, **From a photo**, **Describe it** or **Write it**. The first three use [Sidekick](#sidekick-ai-skylight-plus). They're hidden if Skylight says the account doesn't have Plus. If Skylight doesn't say, they stay visible, and the card shows an error if Sidekick can't be used. To choose for yourself, set `sidekick`. Photos come straight from your phone or computer and are passed on to Skylight. Home Assistant deletes its copy once it has been read.
+
+#### The Recipe Box list
 
 The **Recipe Box** (`todo.family_recipe_box`) is a to-do list where each item is a recipe:
 
@@ -172,8 +235,8 @@ Text above the first heading is treated as notes. The `skylight.create_recipe` a
 
 | Action | What it does |
 |---|---|
-| `skylight.import_recipe_from_url` | Reads a recipe web page into your Recipe Box. The recipe card's **Import URL** button does the same. |
-| `skylight.import_recipe_from_photo` | Reads a photo of a recipe card or cookbook page. Put the image somewhere Home Assistant may read, such as `/config/www/`. |
+| `skylight.import_recipe_from_url` | Reads a recipe web page into your Recipe Box. The add recipe card, and the recipe card's **Import URL** button, do the same. |
+| `skylight.import_recipe_from_photo` | Reads a photo of a recipe card or cookbook page. Use the add recipe card, upload the photo in Developer tools, or give the path of a file Home Assistant may read, such as one in `/config/www/`. |
 | `skylight.generate_recipe` | Writes a recipe from a prompt, such as "quick vegetarian pasta for 4". |
 | `skylight.generate_meal_plan` | Plans a slot for several days, using new recipes or your Recipe Box. |
 
@@ -226,11 +289,8 @@ A full view, ready to paste: edit dashboard → ⋮ → **Raw configuration edit
         - type: tile
           entity: sensor.family_dinner_today
           name: Dinner
-        - type: calendar
-          initial_view: listWeek
-          show_add_event: true
-          entities:
-            - calendar.family_calendar
+        - type: custom:skylight-calendar-card
+          default_view: agenda
     - title: Meals
       cards:
         - type: custom:skylight-meal-plan-card
@@ -241,6 +301,7 @@ A full view, ready to paste: edit dashboard → ⋮ → **Raw configuration edit
         - type: custom:skylight-recipe-card
           entity: todo.family_recipe_box
           meal_slot_entity: select.family_meal_slot
+        - type: custom:skylight-add-recipe-card
     - title: Lists and chores
       cards:
         - type: todo-list
@@ -382,7 +443,7 @@ All are under `skylight.` in **Developer tools → Actions**, where each field i
 
 | Area | Actions |
 |---|---|
-| Calendar | `set_event_assignees` |
+| Calendar | `get_calendar`, `create_event`, `set_event_assignees` |
 | Recipes | `list_recipes`, `create_recipe`, `update_recipe`, `delete_recipe`, `add_recipe_to_grocery_list` |
 | Meals | `plan_meal` |
 | Sidekick (Plus) | `import_recipe_from_url`, `import_recipe_from_photo`, `generate_recipe`, `generate_meal_plan` |
@@ -391,7 +452,7 @@ All are under `skylight.` in **Developer tools → Actions**, where each field i
 | Lists | `create_list`, `delete_list` |
 | Photos | `upload_media` |
 
-Actions marked "returns a response" in Developer tools (`list_recipes`, the Sidekick actions, `create_recipe`, `add_recipe_to_grocery_list`) can store their result with `response_variable:` in scripts.
+Actions marked "returns a response" in Developer tools (`get_calendar`, `create_event`, `list_recipes`, the Sidekick actions, `create_recipe`, `add_recipe_to_grocery_list`) can store their result with `response_variable:` in scripts.
 
 ### Options
 
@@ -427,14 +488,17 @@ Changes made in Home Assistant refresh straight away. Changes made on the frame 
 
 ## Known limits
 
-- Home Assistant's event editor can't show who an event is for. Use per-person calendars or `set_event_assignees`.
+- Home Assistant's event editor can't show who an event is for. Use the Skylight calendar card, per-person calendars, `create_event` or `set_event_assignees`.
+- The Skylight calendar card adds and shows events, but can't edit or delete them.
 - Skylight stores ingredients as text, so the quality of ingredient lists depends on the recipe text.
 - Skylight only shares photos sent from the signed-in account.
-- A few requests are modelled on Skylight's web app and still being confirmed on real frames: Sidekick job status values, renaming Task Box items, and creating rewards and lists. If one fails, the debug log shows exactly why. See [docs/TESTING.md](docs/TESTING.md).
+- A few requests are modelled on Skylight's web app and still being confirmed on real frames: whether the account has Plus, creating an event for several people, Sidekick job status values, renaming Task Box items, and creating rewards and lists. If one fails, the debug log shows exactly why. See [docs/TESTING.md](docs/TESTING.md).
 
 ## Development
 
 [docs/TESTING.md](docs/TESTING.md) covers the automated tests (run them in Docker on Windows), the dashboard card harness, and a step-by-step checklist for testing on a real frame. CI runs the tests, lint, Home Assistant's `hassfest` and HACS validation on every push.
+
+Versions follow [Semantic Versioning](https://semver.org/). [CHANGELOG.md](CHANGELOG.md) lists what changed in each one, and [AGENTS.md](AGENTS.md) explains when to change the version and when to tag a release.
 
 `scripts/gen_strings.py` generates `services.yaml`, `strings.json` and `translations/en.json`, so edit the script rather than those files.
 

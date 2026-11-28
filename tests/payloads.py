@@ -345,3 +345,7 @@ def register_all(aioclient_mock, today: date) -> None:
     for path, body in routes.items():
         aioclient_mock.get(f"{FRAME}{path}", json=body)
     aioclient_mock.get(f"{API}/frames", json=frames())
+    aioclient_mock.get(
+        f"{API}/plus_access",
+        json={"data": {"id": "1", "type": "plus_access", "attributes": {"active": True}}},
+    )

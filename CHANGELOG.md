@@ -4,6 +4,70 @@ All notable changes to this integration are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.0] - 2026-11-28
+
+### Added
+
+- **Skylight calendar card** (`custom:skylight-calendar-card`):
+  - Month and agenda views in Home Assistant's time zone, following your language, time
+    format and first day of the week. On narrow cards, month view shows dots.
+  - **Add event** has a people dropdown filled with your Skylight family members, so you
+    can choose one or several. It also covers all-day and repeating events, the connected
+    calendar, location and notes. If you're filtering by person, they're already ticked.
+  - Filters for each person, unassigned events, the meal plan and, with more than one
+    connected calendar, the calendar. Each browser remembers its filters, and `people` and
+    `show_meals` set the starting ones. Meals have their own switch, so filtering by
+    person doesn't hide them.
+  - Open an event to see its time, people, location, calendar and notes. Meals can open
+    their recipe's page.
+- **Skylight add recipe card** (`custom:skylight-add-recipe-card`):
+  - With Sidekick, add a recipe from a link, from a photo on your phone or computer, or
+    from a description with servings and must-haves. You can also write one yourself.
+  - Shows when Sidekick is still working, and can open the recipe it added.
+  - Asks Skylight whether the account has Plus. The Sidekick choices are hidden only if
+    Skylight clearly says no; `sidekick: true` or `false` overrides this.
+- `skylight.create_event`: create a timed or all-day event for one or more people, and
+  optionally pick the connected calendar.
+- `skylight.get_calendar`: returns events with their people, planned meals, family members
+  and connected calendars. Dates outside the regularly refreshed range are fetched from
+  Skylight when asked for.
+- `skylight.import_recipe_from_photo` accepts `upload_id`, a photo uploaded to Home
+  Assistant, so the file no longer has to be in an allowed folder.
+- `skylight.list_recipes` also returns `meal_slots` and `sidekick_available` (`true`,
+  `false`, or empty if Skylight doesn't say).
+- Semantic versioning: this changelog, release rules in `AGENTS.md` (`CLAUDE.md` points to
+  it), a CI check that the version numbers match, and a workflow that publishes a GitHub
+  release when a version tag is pushed.
+
+### Changed
+
+- **Skylight recipes card:** each recipe now opens on its own page, with no checkboxes.
+  - Recipes are shown as tiles with their ingredient and step counts.
+  - Pages have previous and next buttons, which follow your current search.
+  - Each page has its own address (`?skylight_recipe=<id>`), so your browser's or phone's
+    back button works and recipes can be bookmarked. Existing dashboards need no changes.
+- `skylight.import_recipe_from_photo`: `file_path` is no longer required, but you must give
+  either `file_path` or `upload_id`.
+- The integration now depends on Home Assistant's built-in `file_upload` integration.
+- The version number goes from the unreleased 4.0.0 to 0.x. If you installed 4.0.0 from
+  `main`, this is newer even though the number is lower. If no update is offered, download
+  it again. Your setup and entities are kept.
+
+### Fixed
+
+- The recipe card no longer clears what you've typed when data refreshes or saving fails.
+- Sidekick actions give a clear error when Skylight's reply has no job or upload address.
+
+### Not yet confirmed on a real frame
+
+- **Plus status** (`GET /plus_access`): the format of the reply is unconfirmed, so anything
+  except a clear yes or no counts as unknown, which leaves Sidekick available.
+- **Creating an event for several people:** this uses the same `category_ids` field as
+  per-person calendars, but with more than one person.
+- **Sidekick jobs**, including photo import, were already unconfirmed.
+
+Steps for checking these are in `docs/TESTING.md`, sections 4, 6 and 9.
+
 ## [0.0.1] - 2026-11-28
 
 The baseline: the integration as it was before semantic versioning. Earlier
@@ -17,4 +81,5 @@ commits carried the placeholder version 4.0.0, which was never tagged or release
 - Frame controls, photo uploads and the latest photo.
 - The Skylight recipes and Skylight meal plan dashboard cards.
 
-[0.0.1]: https://github.com/chx2/skylight-ha/releases/tag/v0.0.1
+[0.1.0]: https://github.com/chx2/skylight-ha/compare/v0.0.1...v0.1.0
+[0.0.1]: https://github.com/chx2/skylight-ha/tree/v0.0.1

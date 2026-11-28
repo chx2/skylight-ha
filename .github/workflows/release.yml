@@ -1,0 +1,32 @@
+name: Release
+
+# Pushing a tag such as v1.2.3 publishes a GitHub release, which is what
+# Home Assistant offers as an update. See "Releases" in AGENTS.md.
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Publish release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+      - name: Tag is on main
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+      - name: Tag matches the version files
+        run: |
+          python scripts/check_version.py "$GITHUB_REF_NAME"
+          python scripts/check_version.py "$GITHUB_REF_NAME" --notes > "$RUNNER_TEMP/notes.md"
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md"

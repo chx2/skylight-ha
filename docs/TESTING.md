@@ -1,0 +1,210 @@
+# Testing the Skylight integration
+
+Two parts:
+
+1. [Automated tests](#automated-tests): run on every push by GitHub Actions, and locally with Docker.
+2. [Testing on your real Home Assistant](#testing-on-your-real-home-assistant): a checklist against your actual Skylight account and frame. Only this part can confirm the requests that were taken from Skylight's web app and never seen working live.
+
+---
+
+## Automated tests
+
+| Check | What it covers |
+|---|---|
+| `pytest` (113 tests, about 92% coverage) | Parsing; API request bodies, token refresh, ETag caching and S3 signing; password sign-in; config, reauth and options flows; setup and every entity; calendar create, update and delete (including recurrence scopes); meal plan; Recipe Box; chores; rewards; lists; every action; Sidekick polling; uploads; diagnostics redaction; migration from the old integration |
+| `ruff` | Lint and formatting |
+| `hassfest` | Home Assistant's validator for manifest, `services.yaml`, translations and config flow |
+| HACS action | HACS repository rules (needs the repository on GitHub) |
+| Generated-files check | `services.yaml` and `strings.json` match `scripts/gen_strings.py` |
+| `node --check` | The dashboard cards parse |
+
+The workflow is `.github/workflows/ci.yml`. It runs on pushes to `main`, on pull requests, and on demand from the Actions tab.
+
+### Running locally (Windows, with Docker Desktop)
+
+Home Assistant's test tools need Python 3.14 on Linux, so run them in a container. From the repository folder in PowerShell:
+
+```powershell
+docker run --rm -v "${PWD}:/work" -w /work python:3.14-slim sh -c "pip install -q -r requirements_test.txt && ruff check . && ruff format --check . && pytest --cov"
+```
+
+Validate the manifest and actions the way CI does:
+
+```powershell
+docker run --rm -v "${PWD}:/github/workspace" ghcr.io/home-assistant/hassfest
+```
+
+After changing action definitions or UI text in `scripts/gen_strings.py`:
+
+```powershell
+py -3 scripts/gen_strings.py
+```
+
+### Card harness
+
+`tests/frontend/cards.html` renders both dashboard cards against a fake Home Assistant and prints every call they make. Serve the repository folder and open the page:
+
+```powershell
+py -3 -m http.server 8765
+```
+
+Then go to `http://localhost:8765/tests/frontend/cards.html`.
+
+---
+
+## Testing on your real Home Assistant
+
+Allow about an hour. Use throwaway names starting with **`HA Test`** for anything you create, so it's easy to find and delete in the Skylight app afterwards.
+
+Each step says what to do, what should happen, and how certain the request format is:
+
+- ✅ **Seen working live** in the old integration or another project.
+- 🟡 **From Skylight's web app code.** The request matches what the app sends, but nobody has run it from Home Assistant yet. Watch these closely.
+
+### 0. Before you start
+
+1. **Make a backup.** Settings → System → Backups → **Backup now**.
+2. Note any automations, scripts or dashboards that use the old Skylight entities. Entity IDs change, so they'll need updating.
+3. **Turn on debug logging.** Add this to `configuration.yaml` now; it takes effect after the restart in step 1.
+
+   ```yaml
+   logger:
+     default: warning
+     logs:
+       custom_components.skylight: debug
+   ```
+
+   Any request Skylight rejects is then logged with what was sent and what came back. Look for lines like `Skylight PUT /frames/…/… -> 422; sent=…; got=…`.
+
+### 1. Replace the old integration
+
+1. Settings → Devices & services → **Skylight** → ⋮ → **Delete**.
+2. Copy this repository's `custom_components/skylight` folder over `/config/custom_components/skylight` (with the Samba share, Studio Code Server or File editor add-on). Delete the old folder's contents first, so no old files are left behind.
+3. Restart Home Assistant.
+4. Settings → Devices & services → **Add integration** → **Skylight**. Sign in with your Skylight email and password.
+
+**Expected:** the frame is added with no errors. If it shows a link and asks for a code, direct sign-in failed: follow the steps on screen and note the warning in the log.
+
+### 2. Entities exist
+
+Open the Skylight device (Settings → Devices & services → Skylight → your frame).
+
+- [ ] **Calendars:** the frame calendar, one per connected calendar, one per family member, and **Meal plan**.
+- [ ] **To-do lists:** Recipe Box, each Skylight list, each person's chores, Up-for-grabs chores, Task Box, each person's rewards.
+- [ ] **Sensors:** one "<slot> today" per meal slot **on your frame** (custom slot names included), each person's stars, and the diagnostic counts.
+- [ ] **Controls:** Recipe and Meal slot selects, the two recipe buttons, and the frame settings your frame supports.
+
+### 3. Meals: the original bug ✅
+
+1. In the Skylight app, plan a dinner for today using a recipe.
+2. Wait up to 10 minutes, or reload the integration (⋮ → Reload).
+
+- [ ] `sensor.<frame>_dinner_today` shows the recipe name (not `Nothing planned`).
+- [ ] Its attributes list `ingredients` and `instructions`.
+- [ ] **Meal plan** calendar shows `Dinner: <name>` at about 17:30.
+
+### 4. Calendar and assignees
+
+Use the calendar panel (sidebar → Calendar) or a Calendar card.
+
+| # | Do this | Expect | Certainty |
+|---|---|---|---|
+| 4.1 | Open an existing event | Description ends with `— Assigned to: <names>` | ✅ |
+| 4.2 | Create `HA Test 1` on the **frame calendar** | Appears on the frame | ✅ |
+| 4.3 | Create `HA Test 2` on **Alex's calendar** (any person) | On the frame, assigned to that person | 🟡 |
+| 4.4 | Edit `HA Test 2`'s time in Home Assistant | Time changes; **still assigned** to the same person | 🟡 |
+| 4.5 | Developer tools → Actions → `skylight.set_event_assignees`, with `event_id` from step 4.6 and two names | The frame shows both people | 🟡 |
+| 4.6 | Developer tools → Actions → `calendar.get_events` on the frame calendar, to find an event's `uid` | Each event has a `uid` | ✅ |
+| 4.7 | Create a **weekly** `HA Test 3`. Then edit one occurrence and choose **this event only** | Only that week changes | 🟡 |
+| 4.8 | On `HA Test 3`, delete **this and future events** from a later occurrence | Earlier weeks remain | 🟡 |
+| 4.9 | Create `HA Test 4` on a **Google/iCloud** calendar entity | Appears in Google/iCloud too | 🟡 |
+| 4.10 | Delete all `HA Test` events | Removed from the frame | ✅ |
+
+### 5. Recipes
+
+| # | Do this | Expect | Certainty |
+|---|---|---|---|
+| 5.1 | Open the **Recipe Box** to-do list | All your recipes; each description shows the ingredients and instructions | ✅ |
+| 5.2 | Add item `HA Test Soup`, description `Ingredients:` then `- Water` and `- Salt` on separate lines | Appears in the Skylight app's Recipe Box | ✅ |
+| 5.3 | Rename it and change the description | Changes show in the app | ✅ |
+| 5.4 | **Tick** `HA Test Soup` | It unticks itself; **Water** and **Salt** appear on Skylight's grocery list | ✅ |
+| 5.5 | `skylight.add_recipe_to_grocery_list` with `list_entity_id` set to a **non-default** list and `only: [salt]` | Only Salt is added to that list | ✅ |
+| 5.6 | `skylight.create_recipe` with lists of `ingredients` and `instructions` | Recipe is laid out with `Ingredients:` / `Instructions:` sections | ✅ |
+| 5.7 | `skylight.plan_meal` with tomorrow's date, `meal_slot: Lunch`, `recipe: HA Test Soup` | Lunch tomorrow on the frame and the Meal plan calendar | ✅ |
+| 5.8 | On the **Meal plan** calendar, create an event `Dinner: HA Test Soup` for tomorrow | Planned in Dinner and linked to the recipe | ✅ |
+| 5.9 | Delete the planned meals from the Meal plan calendar | Gone from the frame | 🟡 |
+| 5.10 | Remove `HA Test Soup` from the Recipe Box | Deleted in the app | ✅ |
+
+### 6. Sidekick (Skylight Plus)
+
+Run these from Developer tools → Actions with **Return response** ticked. Each waits up to 2 minutes (change this in Options).
+
+| # | Do this | Expect | Certainty |
+|---|---|---|---|
+| 6.1 | `skylight.import_recipe_from_url` with a public recipe page | Response `status` is a finished value and `created_items` lists the recipe; it appears in the Recipe Box | 🟡 |
+| 6.2 | Copy a recipe photo to `/config/www/recipe.jpg`, then `skylight.import_recipe_from_photo` with `file_path: /config/www/recipe.jpg` | Same as 6.1 | 🟡 |
+| 6.3 | `skylight.generate_recipe` with `prompt: quick vegetarian pasta` | A new recipe | 🟡 |
+| 6.4 | `skylight.generate_meal_plan` with `meal_slot: Dinner`, `days: 2` | Two dinners planned | 🟡 |
+
+For each, **write down the `status` value in the response**. If a job never finishes, or the recipe only appears as a draft waiting for approval in the app, tell me the status text. The integration has to recognise Skylight's finished and failed values, and those need confirming.
+
+### 7. Chores, Task Box, rewards, lists
+
+| # | Do this | Expect | Certainty |
+|---|---|---|---|
+| 7.1 | Tick a chore on a person's chores list, then untick it | Star balance goes up, then back down | ✅ |
+| 7.2 | Tick a **timed, repeating** chore | Completes today's occurrence only | ✅ |
+| 7.3 | Add `HA Test chore` with a due date and time to a person's list | On the frame at that time | ✅ |
+| 7.4 | `skylight.create_chore` with `assignees: [<two people>]`, `reward_points: 2`, `emoji: 🧪` | One chore each, with 2 stars and 🧪 | 🟡 for stars and emoji |
+| 7.5 | `skylight.update_chore` with a chore id from a chores list's attributes, and `assignees: [<other person>]` | Chore moves to that person | 🟡 |
+| 7.6 | Task Box: add `HA Test task`, rename it, delete it | Each change shows in the app | 🟡 |
+| 7.7 | Rewards: add `HA Test reward · 1` to a person | Reward with cost 1 in the app | 🟡 |
+| 7.8 | Tick that reward (person needs at least 1 star), then untick | Stars spent, then refunded | 🟡 |
+| 7.9 | Delete the reward | Gone | 🟡 |
+| 7.10 | Grocery list: add, tick, rename and delete an item | Mirrors in the app | ✅ |
+| 7.11 | `skylight.create_list` with `name: HA Test list`, then `skylight.delete_list` | List appears, then is deleted | 🟡 |
+
+### 8. Frame and photos ✅
+
+- [ ] Change **Brightness**, toggle **Sleep mode**, set **Sleeps at**. The frame follows.
+- [ ] Copy a photo to `/config/www/test.jpg` and run `skylight.upload_media` with `file_path: /config/www/test.jpg`. It shows on the frame, and the **Latest photo** image updates.
+
+### 9. Dashboard cards
+
+Edit a dashboard → **Add card** → search for **Skylight**. Both cards appear in the picker. If they don't, refresh the browser with Ctrl+F5.
+
+```yaml
+type: custom:skylight-recipe-card
+entity: todo.<frame>_recipe_box
+meal_slot_entity: select.<frame>_meal_slot
+```
+
+```yaml
+type: custom:skylight-meal-plan-card
+entity: calendar.<frame>_meal_plan
+recipe_entity: todo.<frame>_recipe_box
+meal_slot_entity: select.<frame>_meal_slot
+```
+
+- [ ] **Recipe card:** search, open a recipe, **Add to grocery list**, **Plan**, **Edit** then **Save**, and **Import URL**.
+- [ ] **Meal plan card:** move between weeks, **+** to add a recipe or a free-text meal, **×** to remove.
+- [ ] Both look right on your phone (Companion app) and in dark mode.
+
+### 10. Sign-in and options
+
+- [ ] Configure → change an interval, turn off per-person calendars → the integration reloads and those calendars become unavailable. Turn them back on.
+- [ ] ⋮ → **Reconfigure** → sign in again → still works.
+
+### 11. Reporting results
+
+For anything that fails:
+
+1. Settings → Devices & services → Skylight → ⋮ → **Download diagnostics**. Tokens, emails and locations are redacted.
+2. Settings → System → Logs → **Show raw logs**, and copy the `custom_components.skylight` lines around the failure (especially the `sent=… got=…` lines).
+3. Tell me the step number. Paste the log lines plus the diagnostics file, or just the relevant part.
+
+A list of step numbers with ✅ or ❌ is enough for everything else.
+
+### Rolling back
+
+Delete the Skylight integration, put the old `custom_components/skylight` folder back (or restore the backup from step 0), restart, and add it again.

@@ -1,0 +1,6 @@
+Portions of this project are adapted from earlier MIT-licensed work,
+Copyright (c) 2025 Sean. That license is reproduced in LICENSE.upstream.
+
+Adapted parts: the password sign-in (custom_components/skylight/auth.py),
+token refresh and S3 photo upload signing (api.py), and chore id parsing
+(chore_ids.py).

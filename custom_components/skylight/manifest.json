@@ -1,0 +1,14 @@
+{
+  "domain": "skylight",
+  "name": "Skylight",
+  "after_dependencies": ["frontend", "http"],
+  "codeowners": ["@chx2"],
+  "config_flow": true,
+  "documentation": "https://github.com/chx2/skylight-ha",
+  "integration_type": "hub",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/chx2/skylight-ha/issues",
+  "loggers": ["custom_components.skylight"],
+  "requirements": ["python-dateutil>=2.8"],
+  "version": "4.0.0"
+}

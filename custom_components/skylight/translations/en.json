@@ -1,0 +1,730 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Sign in to Skylight",
+        "description": "Use the email and password you use in the Skylight app. The password is only sent to Skylight and isn't stored.",
+        "data": {
+          "email": "Email",
+          "password": "Password"
+        }
+      },
+      "browser": {
+        "title": "Sign in with your browser",
+        "description": "Signing in directly didn't work. Open [this link]({auth_url}), sign in, then copy the address of the page you land on (or just its code) and paste it below within about 30 seconds.",
+        "data": {
+          "code": "Address or code"
+        }
+      },
+      "pick_frame": {
+        "title": "Choose a frame",
+        "data": {
+          "frame_id": "Frame"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Sign in again",
+        "description": "Skylight needs you to sign in again."
+      }
+    },
+    "error": {
+      "invalid_auth": "Wrong email or password.",
+      "cannot_connect": "Couldn't reach Skylight. Try again.",
+      "code_rejected": "Skylight didn't accept the sign-in code. Try again.",
+      "invalid_code": "That doesn't look like an address or code.",
+      "no_frames": "This account has no frames."
+    },
+    "abort": {
+      "already_configured": "This frame is already set up.",
+      "reauth_successful": "Signed in again.",
+      "reconfigure_successful": "Updated.",
+      "wrong_account": "That account doesn't own this frame."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Skylight options",
+        "data": {
+          "calendar_scan_interval": "Calendar refresh (seconds)",
+          "lists_scan_interval": "Lists refresh (seconds)",
+          "family_scan_interval": "Chores and rewards refresh (seconds)",
+          "meals_scan_interval": "Meals and recipes refresh (seconds)",
+          "device_scan_interval": "Frame settings refresh (seconds)",
+          "photos_scan_interval": "Photos refresh (seconds)",
+          "person_calendars": "One calendar per family member",
+          "sidekick_timeout": "Max wait for Sidekick (seconds)"
+        }
+      }
+    }
+  },
+  "entity": {
+    "calendar": {
+      "family": {
+        "name": "Calendar"
+      },
+      "member": {
+        "name": "{name} calendar"
+      },
+      "meal_plan": {
+        "name": "Meal plan"
+      }
+    },
+    "todo": {
+      "member_chores": {
+        "name": "{name} chores"
+      },
+      "up_for_grabs": {
+        "name": "Up-for-grabs chores"
+      },
+      "task_box": {
+        "name": "Task Box"
+      },
+      "recipe_box": {
+        "name": "Recipe Box"
+      },
+      "member_rewards": {
+        "name": "{name} rewards"
+      }
+    },
+    "sensor": {
+      "meal_slot_today": {
+        "name": "{slot} today"
+      },
+      "stars": {
+        "name": "{name} stars"
+      },
+      "meals_today": {
+        "name": "Meals today"
+      },
+      "chores_today": {
+        "name": "Chores today"
+      },
+      "member_chores_today": {
+        "name": "{name} chores today"
+      },
+      "task_box_count": {
+        "name": "Task Box items"
+      }
+    },
+    "select": {
+      "recipe": {
+        "name": "Recipe"
+      },
+      "meal_slot": {
+        "name": "Meal slot"
+      }
+    },
+    "button": {
+      "add_ingredients": {
+        "name": "Add ingredients to grocery list"
+      },
+      "plan_today": {
+        "name": "Plan recipe for today"
+      }
+    },
+    "switch": {
+      "sleep_mode": {
+        "name": "Sleep mode"
+      },
+      "night_light": {
+        "name": "Night light"
+      },
+      "show_caption": {
+        "name": "Show captions"
+      },
+      "show_heart": {
+        "name": "Show heart"
+      },
+      "blur_effect": {
+        "name": "Blur effect"
+      },
+      "start_sound": {
+        "name": "Start sound"
+      },
+      "side_by_side": {
+        "name": "Side by side"
+      }
+    },
+    "number": {
+      "brightness": {
+        "name": "Brightness"
+      },
+      "slideshow_speed": {
+        "name": "Slideshow speed"
+      },
+      "nightlight_brightness": {
+        "name": "Night light brightness"
+      },
+      "sleep_sound_volume": {
+        "name": "Sleep sound volume"
+      }
+    },
+    "time": {
+      "sleeps_at": {
+        "name": "Sleeps at"
+      },
+      "wakes_at": {
+        "name": "Wakes at"
+      }
+    },
+    "binary_sensor": {
+      "screen_asleep": {
+        "name": "Screen asleep"
+      }
+    },
+    "image": {
+      "latest_photo": {
+        "name": "Latest photo"
+      }
+    }
+  },
+  "selector": {
+    "apply_to": {
+      "options": {
+        "one": "This one only",
+        "future": "This and future",
+        "all": "All"
+      }
+    },
+    "recipe_source": {
+      "options": {
+        "generate": "Generate new recipes",
+        "recipe_box": "Use my Recipe Box"
+      }
+    },
+    "renewal_unit": {
+      "options": {
+        "day": "Days",
+        "week": "Weeks",
+        "month": "Months"
+      }
+    },
+    "list_kind": {
+      "options": {
+        "to_do": "To-do",
+        "shopping": "Shopping"
+      }
+    }
+  },
+  "services": {
+    "set_event_assignees": {
+      "name": "Set event assignees",
+      "description": "Change which family members a calendar event belongs to. The calendar dialog can't show assignees, so use this.",
+      "fields": {
+        "event_id": {
+          "name": "Event ID",
+          "description": "The event's id (event_id attribute of a Skylight calendar, or the uid in calendar.get_events)."
+        },
+        "assignees": {
+          "name": "Assignees",
+          "description": "Family member names or ids. An empty list un-assigns everyone."
+        },
+        "apply_to": {
+          "name": "Apply to",
+          "description": "For repeating events: this one, this and future, or all. Default: all."
+        },
+        "config_entry_id": {
+          "name": "Frame",
+          "description": "Which Skylight frame to use. Only needed when several are set up."
+        }
+      }
+    },
+    "list_recipes": {
+      "name": "List recipes",
+      "description": "Return every recipe with parsed ingredients and instructions.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Frame",
+          "description": "Which Skylight frame to use. Only needed when several are set up."
+        }
+      }
+    },
+    "create_recipe": {
+      "name": "Create recipe",
+      "description": "Add a recipe to the Recipe Box.",
+      "fields": {
+        "name": {
+          "name": "Name",
+          "description": "Recipe name."
+        },
+        "ingredients": {
+          "name": "Ingredients",
+          "description": "One ingredient per entry."
+        },
+        "instructions": {
+          "name": "Instructions",
+          "description": "One step per entry."
+        },
+        "description": {
+          "name": "Description",
+          "description": "Free text. With ingredients/instructions it's added as notes; alone it's the whole recipe text."
+        },
+        "meal_slot": {
+          "name": "Meal slot",
+          "description": "Meal slot name as shown in Skylight (e.g. Dinner)."
+        },
+        "config_entry_id": {
+          "name": "Frame",
+          "description": "Which Skylight frame to use. Only needed when several are set up."
+        }
+      }
+    },
+    "update_recipe": {
+      "name": "Update recipe",
+      "description": "Change a recipe. Fields left out stay the same.",
+      "fields": {
+        "recipe": {
+          "name": "Recipe",
+          "description": "Recipe name (exact, any case) or id."
+        },
+        "name": {
+          "name": "Name",
+          "description": "New name."
+        },
+        "ingredients": {
+          "name": "Ingredients",
+          "description": "Replaces the ingredient list."
+        },
+        "instructions": {
+          "name": "Instructions",
+          "description": "Replaces the steps."
+        },
+        "description": {
+          "name": "Description",
+          "description": "Replaces the whole text (or the notes, with ingredients/instructions)."
+        },
+        "meal_slot": {
+          "name": "Meal slot",
+          "description": "Meal slot name as shown in Skylight (e.g. Dinner)."
+        },
+        "config_entry_id": {
+          "name": "Frame",
+          "description": "Which Skylight frame to use. Only needed when several are set up."
+        }
+      }
+    },
+    "delete_recipe": {
+      "name": "Delete recipe",
+      "description": "Permanently delete a recipe.",
+      "fields": {
+        "recipe": {
+          "name": "Recipe",
+          "description": "Recipe name (exact, any case) or id."
+        },
+        "include_planned_meals": {
+          "name": "Also remove planned meals",
+          "description": "Also delete meals planned with this recipe."
+        },
+        "config_entry_id": {
+          "name": "Frame",
+          "description": "Which Skylight frame to use. Only needed when several are set up."
+        }
+      }
+    },
+    "add_recipe_to_grocery_list": {
+      "name": "Add recipe to grocery list",
+      "description": "Add a recipe's ingredients to a list.",
+      "fields": {
+        "recipe": {
+          "name": "Recipe",
+          "description": "Recipe name (exact, any case) or id."
+        },
+        "list_entity_id": {
+          "name": "List",
+          "description": "Leave empty to let Skylight add them to its default grocery list. Pick a Skylight list to add the parsed 'Ingredients:' lines yourself."
+        },
+        "only": {
+          "name": "Only these",
+          "description": "With a list chosen: only ingredients containing one of these words."
+        },
+        "config_entry_id": {
+          "name": "Frame",
+          "description": "Which Skylight frame to use. Only needed when several are set up."
+        }
+      }
+    },
+    "plan_meal": {
+      "name": "Plan meal",
+      "description": "Put a recipe (or a named meal) in a meal slot.",
+      "fields": {
+        "date": {
+          "name": "Date",
+          "description": "Day of the meal."
+        },
+        "meal_slot": {
+          "name": "Meal slot",
+          "description": "Meal slot name (e.g. Dinner)."
+        },
+        "recipe": {
+          "name": "Recipe",
+          "description": "Recipe name or id. Leave empty and use Name for a meal without a recipe."
+        },
+        "name": {
+          "name": "Name",
+          "description": "Meal name when no recipe is used."
+        },
+        "note": {
+          "name": "Note",
+          "description": "Note shown with the meal."
+        },
+        "rrule": {
+          "name": "Repeat rule",
+          "description": "iCalendar RRULE, e.g. FREQ=WEEKLY;BYDAY=FR."
+        },
+        "assignees": {
+          "name": "For",
+          "description": "Family members this meal is for."
+        },
+        "add_to_grocery_list": {
+          "name": "Add ingredients to grocery list",
+          "description": "Also add the recipe's ingredients."
+        },
+        "config_entry_id": {
+          "name": "Frame",
+          "description": "Which Skylight frame to use. Only needed when several are set up."
+        }
+      }
+    },
+    "import_recipe_from_url": {
+      "name": "Import recipe from URL (Sidekick)",
+      "description": "Sidekick reads a recipe web page and adds it to the Recipe Box. Needs Skylight Plus.",
+      "fields": {
+        "url": {
+          "name": "URL",
+          "description": "Address of the recipe page."
+        },
+        "meal_slot": {
+          "name": "Meal slot",
+          "description": "Meal slot name as shown in Skylight (e.g. Dinner)."
+        },
+        "config_entry_id": {
+          "name": "Frame",
+          "description": "Which Skylight frame to use. Only needed when several are set up."
+        }
+      }
+    },
+    "import_recipe_from_photo": {
+      "name": "Import recipe from photo (Sidekick)",
+      "description": "Sidekick reads a photo of a recipe (cookbook, card). Needs Skylight Plus.",
+      "fields": {
+        "file_path": {
+          "name": "File path",
+          "description": "Image path on the Home Assistant machine, in an allowed folder such as /config/www."
+        },
+        "meal_slot": {
+          "name": "Meal slot",
+          "description": "Meal slot name as shown in Skylight (e.g. Dinner)."
+        },
+        "config_entry_id": {
+          "name": "Frame",
+          "description": "Which Skylight frame to use. Only needed when several are set up."
+        }
+      }
+    },
+    "generate_recipe": {
+      "name": "Generate recipe (Sidekick)",
+      "description": "Ask Sidekick to write a recipe. Needs Skylight Plus.",
+      "fields": {
+        "prompt": {
+          "name": "Prompt",
+          "description": "What you'd like, e.g. 'quick vegetarian pasta'."
+        },
+        "meal_slot": {
+          "name": "Meal slot",
+          "description": "Meal slot name as shown in Skylight (e.g. Dinner)."
+        },
+        "servings": {
+          "name": "Servings",
+          "description": "How many people."
+        },
+        "dish_traits": {
+          "name": "Traits",
+          "description": "e.g. kid-friendly, 30 minutes, dairy-free."
+        },
+        "config_entry_id": {
+          "name": "Frame",
+          "description": "Which Skylight frame to use. Only needed when several are set up."
+        }
+      }
+    },
+    "generate_meal_plan": {
+      "name": "Generate meal plan (Sidekick)",
+      "description": "Ask Sidekick to plan meals for several days. Needs Skylight Plus.",
+      "fields": {
+        "meal_slot": {
+          "name": "Meal slot",
+          "description": "Slot to fill (e.g. Dinner)."
+        },
+        "start_date": {
+          "name": "Start date",
+          "description": "First day. Default: today."
+        },
+        "days": {
+          "name": "Days",
+          "description": "How many days (1-14)."
+        },
+        "servings": {
+          "name": "Servings",
+          "description": "How many people."
+        },
+        "prompt": {
+          "name": "Prompt",
+          "description": "Extra guidance for Sidekick."
+        },
+        "recipe_source": {
+          "name": "Recipe source",
+          "description": "Generate new recipes, or use the Recipe Box."
+        },
+        "add_to_grocery_list": {
+          "name": "Add ingredients to grocery list",
+          "description": "Also add the ingredients."
+        },
+        "config_entry_id": {
+          "name": "Frame",
+          "description": "Which Skylight frame to use. Only needed when several are set up."
+        }
+      }
+    },
+    "create_chore": {
+      "name": "Create chore",
+      "description": "Add a chore (one per assignee) or an up-for-grabs chore.",
+      "fields": {
+        "summary": {
+          "name": "Summary",
+          "description": "Chore name."
+        },
+        "assignees": {
+          "name": "Assignees",
+          "description": "Family member names or ids."
+        },
+        "up_for_grabs": {
+          "name": "Up for grabs",
+          "description": "Anyone can claim it."
+        },
+        "start": {
+          "name": "Start",
+          "description": "First day. Default: today."
+        },
+        "start_time": {
+          "name": "Time",
+          "description": "Time of day."
+        },
+        "description": {
+          "name": "Description",
+          "description": "Details."
+        },
+        "routine": {
+          "name": "Routine",
+          "description": "Show as a routine."
+        },
+        "rrule": {
+          "name": "Repeat rule",
+          "description": "iCalendar RRULE."
+        },
+        "until": {
+          "name": "Repeat until",
+          "description": "Last day of the repeat."
+        },
+        "renewal_interval": {
+          "name": "Repeat after completion every",
+          "description": "Number of units after it's completed."
+        },
+        "renewal_unit": {
+          "name": "Renewal unit",
+          "description": "day, week or month."
+        },
+        "reward_points": {
+          "name": "Stars",
+          "description": "Stars awarded."
+        },
+        "emoji": {
+          "name": "Emoji",
+          "description": "Icon."
+        },
+        "config_entry_id": {
+          "name": "Frame",
+          "description": "Which Skylight frame to use. Only needed when several are set up."
+        }
+      }
+    },
+    "update_chore": {
+      "name": "Update chore",
+      "description": "Change a chore, including who it's assigned to.",
+      "fields": {
+        "chore_id": {
+          "name": "Chore ID",
+          "description": "From a chores list's attributes."
+        },
+        "summary": {
+          "name": "Summary",
+          "description": "New name."
+        },
+        "description": {
+          "name": "Description",
+          "description": "Details."
+        },
+        "start": {
+          "name": "Start",
+          "description": "Day."
+        },
+        "start_time": {
+          "name": "Time",
+          "description": "Time of day."
+        },
+        "assignees": {
+          "name": "Assignees",
+          "description": "Family member names or ids."
+        },
+        "reward_points": {
+          "name": "Stars",
+          "description": "Stars awarded (0 removes)."
+        },
+        "emoji": {
+          "name": "Emoji",
+          "description": "Icon."
+        },
+        "apply_to": {
+          "name": "Apply to",
+          "description": "For repeating chores."
+        },
+        "config_entry_id": {
+          "name": "Frame",
+          "description": "Which Skylight frame to use. Only needed when several are set up."
+        }
+      }
+    },
+    "complete_chore": {
+      "name": "Complete chore",
+      "description": "Complete (or un-complete) a chore, crediting a family member.",
+      "fields": {
+        "chore_id": {
+          "name": "Chore ID",
+          "description": "Occurrence id exactly as listed."
+        },
+        "assignee": {
+          "name": "Credit to",
+          "description": "Family member who gets the stars."
+        },
+        "completed_on": {
+          "name": "Completed on",
+          "description": "Default: today."
+        },
+        "undo": {
+          "name": "Undo",
+          "description": "Mark it not done instead."
+        },
+        "config_entry_id": {
+          "name": "Frame",
+          "description": "Which Skylight frame to use. Only needed when several are set up."
+        }
+      }
+    },
+    "delete_chore": {
+      "name": "Delete chore",
+      "description": "Permanently delete a chore.",
+      "fields": {
+        "chore_id": {
+          "name": "Chore ID",
+          "description": "Chore id."
+        },
+        "apply_to": {
+          "name": "Apply to",
+          "description": "For repeating chores. Default: the whole series."
+        },
+        "config_entry_id": {
+          "name": "Frame",
+          "description": "Which Skylight frame to use. Only needed when several are set up."
+        }
+      }
+    },
+    "create_list": {
+      "name": "Create list",
+      "description": "Create a Skylight list.",
+      "fields": {
+        "name": {
+          "name": "Name",
+          "description": "List name."
+        },
+        "kind": {
+          "name": "Kind",
+          "description": "to_do or shopping."
+        },
+        "color": {
+          "name": "Color",
+          "description": "Hex color like #A8D4D3."
+        },
+        "config_entry_id": {
+          "name": "Frame",
+          "description": "Which Skylight frame to use. Only needed when several are set up."
+        }
+      }
+    },
+    "delete_list": {
+      "name": "Delete list",
+      "description": "Permanently delete a Skylight list and its items.",
+      "fields": {
+        "list_entity_id": {
+          "name": "List",
+          "description": "The list's to-do entity."
+        },
+        "config_entry_id": {
+          "name": "Frame",
+          "description": "Which Skylight frame to use. Only needed when several are set up."
+        }
+      }
+    },
+    "create_reward": {
+      "name": "Create reward",
+      "description": "Add a reward bought with stars (one per family member).",
+      "fields": {
+        "name": {
+          "name": "Name",
+          "description": "Reward name."
+        },
+        "points": {
+          "name": "Stars",
+          "description": "Cost in stars."
+        },
+        "assignees": {
+          "name": "For",
+          "description": "Family member names or ids."
+        },
+        "description": {
+          "name": "Description",
+          "description": "Details."
+        },
+        "emoji": {
+          "name": "Emoji",
+          "description": "Icon."
+        },
+        "repeatable": {
+          "name": "Repeatable",
+          "description": "Comes back after it's redeemed."
+        },
+        "config_entry_id": {
+          "name": "Frame",
+          "description": "Which Skylight frame to use. Only needed when several are set up."
+        }
+      }
+    },
+    "upload_media": {
+      "name": "Upload photo or video",
+      "description": "Send a photo or short video to the frame.",
+      "fields": {
+        "file_path": {
+          "name": "File path",
+          "description": "Path on the Home Assistant machine, in an allowed folder such as /config/www."
+        },
+        "caption": {
+          "name": "Caption",
+          "description": "Shown on Skylight Plus."
+        },
+        "config_entry_id": {
+          "name": "Frame",
+          "description": "Which Skylight frame to use. Only needed when several are set up."
+        }
+      }
+    }
+  }
+}

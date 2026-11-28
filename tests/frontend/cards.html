@@ -1,0 +1,59 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Skylight cards harness</title>
+<style>
+  :root { --primary-color:#03a9f4; --primary-text-color:#212121; --secondary-text-color:#727272;
+          --card-background-color:#fff; --divider-color:#e0e0e0; --secondary-background-color:#f5f5f5; }
+  body { font-family: Roboto, sans-serif; background:#fafafa; display:grid; gap:16px; grid-template-columns: minmax(0,420px) minmax(0,1fr); padding:16px; }
+  ha-card { display:block; background:var(--card-background-color); border-radius:12px; box-shadow:0 1px 3px rgba(0,0,0,.2); }
+  pre { grid-column: 1 / -1; background:#222; color:#0f0; padding:8px; font-size:12px; white-space:pre-wrap; }
+</style>
+</head>
+<body>
+<div id="recipes"></div>
+<div id="plan"></div>
+<pre id="log"></pre>
+<script>
+  // Manual harness for the dashboard cards: a fake `hass` that records calls.
+  const log = (...a) => (document.getElementById("log").textContent += a.map((x) => JSON.stringify(x)).join(" ") + "\n");
+  window.calls = [];
+  const today = new Date();
+  const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  const tomorrow = new Date(today.getTime() + 86400000);
+  const recipes = [
+    { uid: "501", summary: "Tacos", status: "needs_action", description: "Family favourite\n\nIngredients:\n- 1 lb beef\n- 8 tortillas\n\nInstructions:\n1. Brown beef.\n2. Fill tortillas." },
+    { uid: "502", summary: "Bagels", status: "needs_action", description: "Ingredients:\n- Bagels\n- Cream cheese" },
+  ];
+  window.fakeHass = {
+    states: {
+      "todo.family_recipe_box": { state: "2", last_updated: "1", attributes: {} },
+      "select.family_meal_slot": { state: "Dinner", attributes: { options: ["Breakfast", "Lunch", "Dinner"] } },
+      "calendar.family_meal_plan": { state: "off", last_updated: "1", attributes: {} },
+    },
+    callWS: async (msg) => { calls.push(["ws", msg]); log("ws", msg); return msg.type === "todo/item/list" ? { items: recipes } : null; },
+    callService: async (d, s, data, t, n, r) => { calls.push(["service", d, s, data, r]); log("service", d, s, data); return r ? { response: {} } : undefined; },
+    callApi: async (m, path) => {
+      calls.push(["api", m, path]);
+      return [
+        { summary: "Dinner: Tacos", start: { dateTime: `${iso(today)}T17:30:00-08:00` }, end: { dateTime: `${iso(today)}T19:30:00-08:00` }, uid: `1001_${iso(today)}` },
+        { summary: "Breakfast: Cereal", start: { dateTime: `${iso(tomorrow)}T07:00:00-08:00` }, end: { dateTime: `${iso(tomorrow)}T09:00:00-08:00` }, uid: `1002_${iso(tomorrow)}`, recurrence_id: iso(tomorrow) },
+      ];
+    },
+  };
+  window.confirm = () => true;
+</script>
+<script src="../../custom_components/skylight/frontend/skylight-cards.js"></script>
+<script>
+  const r = document.createElement("skylight-recipe-card");
+  r.setConfig({ entity: "todo.family_recipe_box", meal_slot_entity: "select.family_meal_slot" });
+  r.hass = fakeHass;
+  document.getElementById("recipes").appendChild(r);
+  const p = document.createElement("skylight-meal-plan-card");
+  p.setConfig({ entity: "calendar.family_meal_plan", recipe_entity: "todo.family_recipe_box", meal_slot_entity: "select.family_meal_slot" });
+  p.hass = fakeHass;
+  document.getElementById("plan").appendChild(p);
+</script>
+</body>
+</html>

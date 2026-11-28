@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 import mimetypes
 from pathlib import Path
 from typing import Any
 
+from homeassistant.components.file_upload import process_uploaded_file
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import (
     HomeAssistant,
@@ -22,11 +23,14 @@ from homeassistant.util import dt as dt_util
 import voluptuous as vol
 
 from .api import SkylightError
+from .calendar import ha_to_skylight
 from .chore_ids import split_chore_uid
 from .const import (
     APPLY_TO_ALL,
     APPLY_TO_FUTURE,
     APPLY_TO_ONE,
+    CALENDAR_DAYS_AHEAD,
+    CALENDAR_DAYS_BACK,
     CONF_SIDEKICK_TIMEOUT,
     DEFAULT_SIDEKICK_TIMEOUT,
     DOMAIN,
@@ -34,12 +38,20 @@ from .const import (
     ENGINE_MEAL_PLAN,
     ENGINE_RECIPE_IMPORTER,
     EVENT_SIDEKICK_DONE,
+    MEALS_DAYS_AHEAD,
+    MEALS_DAYS_BACK,
 )
 from .data import SkylightRuntime
 from .models import (
+    Event,
+    MealSitting,
     MealSlot,
     Recipe,
+    SourceCalendar,
     build_recipe_description,
+    event_in_calendar,
+    parse_events,
+    parse_meal_sittings,
     resolve_members,
 )
 from .sidekick import async_run_intent
@@ -48,6 +60,7 @@ ATTR_ENTRY = "config_entry_id"
 APPLY_TO = vol.In([APPLY_TO_ONE, APPLY_TO_FUTURE, APPLY_TO_ALL])
 MEDIA_EXTS = {"jpg", "jpeg", "png", "gif", "heic", "heif", "webp", "mp4", "mov", "m4v"}
 PHOTO_EXTS = {"jpg", "jpeg", "png", "heic", "heif", "webp"}
+MAX_CALENDAR_DAYS = 62
 
 BASE = {vol.Optional(ATTR_ENTRY): cv.string}
 STR_LIST = vol.All(cv.ensure_list, [cv.string])
@@ -124,13 +137,26 @@ def _read_file(hass: HomeAssistant, file_path: str, allowed: set[str]) -> tuple[
     path = Path(file_path)
     if not hass.config.is_allowed_path(str(path)):
         raise ServiceValidationError(f"{file_path} is not under an allowlist_external_dirs entry")
+    return _read_path(path, allowed)
+
+
+def _read_path(path: Path, allowed: set[str]) -> tuple[bytes, str, str]:
     ext = path.suffix.lower().lstrip(".")
     if ext not in allowed:
         raise ServiceValidationError(f"Unsupported file type .{ext}")
     if not path.is_file():
-        raise ServiceValidationError(f"{file_path} doesn't exist")
+        raise ServiceValidationError(f"{path} doesn't exist")
     ctype = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
     return path.read_bytes(), "jpg" if ext == "jpeg" else ext, ctype
+
+
+def _read_upload(hass: HomeAssistant, file_id: str, allowed: set[str]) -> tuple[bytes, str, str]:
+    """Read (and discard) a file sent to Home Assistant's upload endpoint."""
+    try:
+        with process_uploaded_file(hass, file_id) as path:
+            return _read_path(path, allowed)
+    except ValueError as err:
+        raise ServiceValidationError("That upload has expired; choose the photo again") from err
 
 
 def _recipe_dict(r: Recipe, rt: SkylightRuntime) -> dict[str, Any]:
@@ -146,6 +172,154 @@ def _recipe_dict(r: Recipe, rt: SkylightRuntime) -> dict[str, Any]:
 
 
 # ── Handlers ────────────────────────────────────────────────────────────
+
+
+def _loaded(start: date, end: date, back: int, ahead: int) -> bool:
+    """Whether [start, end) is inside the polled window.
+
+    A day is trimmed from each side because the window moves at midnight, but
+    the data only moves at the next refresh.
+    """
+    today = dt_util.now().date()
+    return start > today - timedelta(days=back) and end <= today + timedelta(days=ahead - 1)
+
+
+def _event_dict(ev: Event, sources: list[SourceCalendar]) -> dict[str, Any]:
+    def wire(value: date | datetime) -> str:
+        return (dt_util.as_local(value) if isinstance(value, datetime) else value).isoformat()
+
+    return {
+        "id": ev.id,
+        "summary": ev.summary,
+        "emoji": ev.emoji,
+        "start": wire(ev.start),
+        "end": wire(ev.end),
+        "all_day": ev.all_day,
+        "description": ev.description,
+        "location": ev.location,
+        "recurring": ev.recurring,
+        "assignee_ids": list(ev.category_ids),
+        "calendar_id": next((s.id for s in sources if event_in_calendar(ev, s)), None),
+    }
+
+
+def _overlaps(ev: Event, start: date, end: date) -> bool:
+    """Whether any local day of the event is in [start, end)."""
+    if isinstance(ev.start, datetime) and isinstance(ev.end, datetime):
+        first = dt_util.as_local(ev.start).date()
+        # Ending at exactly midnight doesn't use the next day.
+        last = dt_util.as_local(ev.end - timedelta(microseconds=1)).date()
+    else:
+        first, last = ev.start, ev.end - timedelta(days=1)
+    return first < end and max(first, last) >= start
+
+
+async def _meals_between(rt: SkylightRuntime, start: date, end: date) -> list[dict[str, Any]]:
+    data = rt.meals.data
+    if data is None or not rt.meals.feature_enabled("meal_planning"):
+        return []
+    sittings: list[MealSitting] = data.sittings
+    recipes = data.recipes
+    if not _loaded(start, end, MEALS_DAYS_BACK, MEALS_DAYS_AHEAD):
+        doc = await _guard(
+            "load the meals",
+            rt.api.get_meal_sittings(rt.frame_id, start.isoformat(), (end - timedelta(days=1)).isoformat()),
+        )
+        sittings, sideloaded = parse_meal_sittings(doc)
+        recipes = {**sideloaded, **recipes}
+    out = []
+    for sitting in sittings:
+        if sitting.draft:
+            continue
+        slot = data.slot(sitting.category_id)
+        out.extend(
+            {
+                "id": f"{sitting.id}_{day}",
+                "date": day,
+                "slot": slot.name if slot else None,
+                "name": sitting.title(recipes),
+                "recipe_id": sitting.recipe_id,
+                "note": sitting.note,
+            }
+            for day in sitting.instances
+            if start.isoformat() <= day < end.isoformat()
+        )
+    return out
+
+
+async def _get_calendar(hass: HomeAssistant, call: ServiceCall) -> ServiceResponse:
+    rt = _entry_runtime(hass, call)
+    start: date = call.data.get("start_date") or dt_util.now().date()
+    end: date = call.data.get("end_date") or start + timedelta(days=7)
+    if not 0 < (end - start).days <= MAX_CALENDAR_DAYS:
+        raise ServiceValidationError(f"Ask for between 1 and {MAX_CALENDAR_DAYS} days")
+    data = rt.calendar.data
+    sources = data.source_calendars if data else []
+    if data and _loaded(start, end, CALENDAR_DAYS_BACK, CALENDAR_DAYS_AHEAD):
+        events = data.events
+    else:
+        doc = await _guard(
+            "load the calendar",
+            rt.api.get_calendar_events(
+                rt.frame_id, start.isoformat(), end.isoformat(), hass.config.time_zone
+            ),
+        )
+        events = parse_events(doc)
+    members = rt.family.data.members if rt.family.data else []
+    return {
+        "members": [{"id": m.id, "name": m.name, "color": m.color} for m in members],
+        "calendars": [
+            {"id": s.id, "name": s.name, "accepts_new_events": s.accepts_new_events} for s in sources
+        ],
+        "events": [_event_dict(e, sources) for e in events if _overlaps(e, start, end)],
+        "meals": await _meals_between(rt, start, end) if call.data["include_meals"] else [],
+    }
+
+
+def _find_calendar(sources: list[SourceCalendar], ref: str) -> SourceCalendar:
+    key = ref.strip().casefold()
+    usable = [s for s in sources if s.accepts_new_events]
+    matches = [s for s in usable if s.id == ref] or [s for s in usable if s.name.casefold() == key]
+    if len(matches) == 1:
+        return matches[0]
+    if matches:
+        raise ServiceValidationError(f"Several calendars are named '{ref}'; use its id")
+    valid = ", ".join(s.name for s in usable) or "none"
+    raise ServiceValidationError(f"Can't add events to calendar '{ref}'. Valid: {valid}")
+
+
+async def _create_event(hass: HomeAssistant, call: ServiceCall) -> ServiceResponse:
+    rt = _entry_runtime(hass, call)
+    d = call.data
+    given = {k for k in ("start_date_time", "end_date_time", "start_date", "end_date") if k in d}
+    if given == {"start_date_time", "end_date_time"}:
+        tz = dt_util.get_default_time_zone()
+        start, end = (
+            v if v.tzinfo else v.replace(tzinfo=tz) for v in (d["start_date_time"], d["end_date_time"])
+        )
+    elif given == {"start_date", "end_date"}:
+        start, end = d["start_date"], d["end_date"]
+    else:
+        raise ServiceValidationError(
+            "Give start_date_time and end_date_time, or start_date and end_date for an all-day event"
+        )
+    if end <= start:
+        raise ServiceValidationError("The event has to end after it starts")
+    fields: dict[str, Any] = {"summary": d["summary"], "dtstart": start, "dtend": end}
+    fields.update({k: d[k] for k in ("description", "location", "rrule") if d.get(k)})
+    body = ha_to_skylight(fields)
+    body["timezone"] = hass.config.time_zone
+    if d.get("assignees"):
+        body["category_ids"] = _members(rt, d["assignees"])
+    if d.get("calendar"):
+        source = _find_calendar(rt.calendar.data.source_calendars if rt.calendar.data else [], d["calendar"])
+        body["calendar_id"] = source.source_id
+        body["calendar_account_id"] = source.account_id
+    resp = await _guard("create the event", rt.api.create_calendar_event(rt.frame_id, body))
+    # Not async_request_refresh: its cooldown could let the card reload old data.
+    await rt.calendar.async_refresh()
+    created = (resp or {}).get("data")
+    return {"event_id": str(created["id"]) if isinstance(created, dict) and created.get("id") else None}
 
 
 async def _set_event_assignees(hass: HomeAssistant, call: ServiceCall) -> None:
@@ -171,8 +345,13 @@ async def _set_event_assignees(hass: HomeAssistant, call: ServiceCall) -> None:
 
 async def _list_recipes(hass: HomeAssistant, call: ServiceCall) -> ServiceResponse:
     rt = _entry_runtime(hass, call)
-    recipes = rt.meals.data.recipes.values() if rt.meals.data else []
-    return {"recipes": [_recipe_dict(r, rt) for r in sorted(recipes, key=lambda r: r.summary.casefold())]}
+    data = rt.meals.data
+    recipes = data.recipes.values() if data else []
+    return {
+        "recipes": [_recipe_dict(r, rt) for r in sorted(recipes, key=lambda r: r.summary.casefold())],
+        "meal_slots": [s.name for s in data.slots if s.enabled] if data else [],
+        "sidekick_available": data.sidekick_available if data else None,
+    }
 
 
 def _description_from(call: ServiceCall, current: Recipe | None = None) -> str | None:
@@ -286,10 +465,13 @@ async def _run_sidekick(
     body: dict[str, Any],
     attachment: tuple[bytes, str] | None = None,
 ) -> ServiceResponse:
-    result = await _guard(
-        "run Sidekick",
-        async_run_intent(rt.api, rt.frame_id, body, timeout=_timeout(hass, call), attachment=attachment),
-    )
+    try:
+        result = await _guard(
+            "run Sidekick",
+            async_run_intent(rt.api, rt.frame_id, body, timeout=_timeout(hass, call), attachment=attachment),
+        )
+    except ValueError as err:  # Skylight's answer had no job id or upload URL
+        raise HomeAssistantError(f"Skylight couldn't run Sidekick: {err}") from err
     payload = result.as_dict()
     hass.bus.async_fire(EVENT_SIDEKICK_DONE, {"frame_id": rt.frame_id, **payload})
     await rt.meals.async_request_refresh()
@@ -324,7 +506,13 @@ async def _import_recipe_url(hass: HomeAssistant, call: ServiceCall) -> ServiceR
 
 async def _import_recipe_photo(hass: HomeAssistant, call: ServiceCall) -> ServiceResponse:
     rt = _entry_runtime(hass, call)
-    data, ext, ctype = await hass.async_add_executor_job(_read_file, hass, call.data["file_path"], PHOTO_EXTS)
+    if ("file_path" in call.data) == ("upload_id" in call.data):
+        raise ServiceValidationError("Give either file_path or upload_id")
+    if "upload_id" in call.data:
+        read, ref = _read_upload, call.data["upload_id"]
+    else:
+        read, ref = _read_file, call.data["file_path"]
+    data, ext, ctype = await hass.async_add_executor_job(read, hass, ref, PHOTO_EXTS)
     return await _run_sidekick(
         hass,
         call,
@@ -531,6 +719,37 @@ async def _upload_media(hass: HomeAssistant, call: ServiceCall) -> None:
 
 
 SERVICES: dict[str, tuple[vol.Schema, Callable, SupportsResponse]] = {
+    "get_calendar": (
+        vol.Schema(
+            {
+                **BASE,
+                vol.Optional("start_date"): cv.date,
+                vol.Optional("end_date"): cv.date,
+                vol.Optional("include_meals", default=True): cv.boolean,
+            }
+        ),
+        _get_calendar,
+        SupportsResponse.ONLY,
+    ),
+    "create_event": (
+        vol.Schema(
+            {
+                **BASE,
+                vol.Required("summary"): vol.All(cv.string, vol.Length(min=1)),
+                vol.Optional("start_date_time"): cv.datetime,
+                vol.Optional("end_date_time"): cv.datetime,
+                vol.Optional("start_date"): cv.date,
+                vol.Optional("end_date"): cv.date,
+                vol.Optional("assignees"): STR_LIST,
+                vol.Optional("calendar"): cv.string,
+                vol.Optional("location"): cv.string,
+                vol.Optional("description"): cv.string,
+                vol.Optional("rrule"): cv.string,
+            }
+        ),
+        _create_event,
+        SupportsResponse.OPTIONAL,
+    ),
     "set_event_assignees": (
         vol.Schema(
             {
@@ -619,7 +838,14 @@ SERVICES: dict[str, tuple[vol.Schema, Callable, SupportsResponse]] = {
         SupportsResponse.OPTIONAL,
     ),
     "import_recipe_from_photo": (
-        vol.Schema({**BASE, vol.Required("file_path"): cv.string, vol.Optional("meal_slot"): cv.string}),
+        vol.Schema(
+            {
+                **BASE,
+                vol.Optional("file_path"): cv.string,
+                vol.Optional("upload_id"): cv.string,
+                vol.Optional("meal_slot"): cv.string,
+            }
+        ),
         _import_recipe_photo,
         SupportsResponse.OPTIONAL,
     ),

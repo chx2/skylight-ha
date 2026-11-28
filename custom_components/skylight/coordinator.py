@@ -41,6 +41,7 @@ from .models import (
     parse_meal_sittings,
     parse_meal_slots,
     parse_members,
+    parse_plus_access,
     parse_recipes,
     parse_reward_points,
     parse_rewards,
@@ -204,6 +205,7 @@ class MealsData:
     slots: list[MealSlot]
     sittings: list[MealSitting]
     recipes: dict[str, Recipe] = field(default_factory=dict)
+    sidekick_available: bool | None = None
 
     def slot(self, slot_id: str | None) -> MealSlot | None:
         return next((s for s in self.slots if s.id == slot_id), None)
@@ -217,7 +219,7 @@ class MealsCoordinator(SkylightCoordinator[MealsData]):
         if not self.feature_enabled("meal_planning"):
             return MealsData([], [], {})
         today = dt_util.now().date()
-        slots_doc, sittings_doc, recipes_doc = await asyncio.gather(
+        slots_doc, sittings_doc, recipes_doc, plus_doc = await asyncio.gather(
             self.api.get_meal_categories(self.frame_id),
             self.api.get_meal_sittings(
                 self.frame_id,
@@ -225,12 +227,13 @@ class MealsCoordinator(SkylightCoordinator[MealsData]):
                 (today + timedelta(days=MEALS_DAYS_AHEAD)).isoformat(),
             ),
             self.api.get_recipes(self.frame_id),
+            _optional(self.api.get_plus_access(), "Plus status", None),
         )
         sittings, sideloaded = parse_meal_sittings(sittings_doc)
         recipes = {r.id: r for r in parse_recipes(recipes_doc)}
         for rid, recipe in sideloaded.items():
             recipes.setdefault(rid, recipe)
-        return MealsData(parse_meal_slots(slots_doc), sittings, recipes)
+        return MealsData(parse_meal_slots(slots_doc), sittings, recipes, parse_plus_access(plus_doc))
 
 
 # ── Device settings ─────────────────────────────────────────────────────

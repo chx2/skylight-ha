@@ -208,6 +208,78 @@
     }
   },
   "services": {
+    "get_calendar": {
+      "name": "Get calendar",
+      "description": "Return events with who they're for, planned meals, family members and connected calendars. Used by the Skylight calendar card.",
+      "fields": {
+        "start_date": {
+          "name": "Start date",
+          "description": "First day. Default: today."
+        },
+        "end_date": {
+          "name": "End date",
+          "description": "The day after the last day. Default: a week after the start. At most 62 days."
+        },
+        "include_meals": {
+          "name": "Include meals",
+          "description": "Also return planned meals. Default: on."
+        },
+        "config_entry_id": {
+          "name": "Frame",
+          "description": "Which Skylight frame to use. Only needed when several are set up."
+        }
+      }
+    },
+    "create_event": {
+      "name": "Create event",
+      "description": "Add a calendar event and choose who it's for.",
+      "fields": {
+        "summary": {
+          "name": "Title",
+          "description": "Event name."
+        },
+        "start_date_time": {
+          "name": "Start time",
+          "description": "For a timed event. Use with End time."
+        },
+        "end_date_time": {
+          "name": "End time",
+          "description": "For a timed event."
+        },
+        "start_date": {
+          "name": "Start date",
+          "description": "For an all-day event. Use with End date."
+        },
+        "end_date": {
+          "name": "End date",
+          "description": "For an all-day event: the day after the last day."
+        },
+        "assignees": {
+          "name": "Assignees",
+          "description": "Family member names or ids."
+        },
+        "calendar": {
+          "name": "Calendar",
+          "description": "Name or id of a connected calendar. Default: your Skylight default calendar."
+        },
+        "location": {
+          "name": "Location",
+          "description": "Where it is."
+        },
+        "description": {
+          "name": "Description",
+          "description": "Notes."
+        },
+        "rrule": {
+          "name": "Repeat rule",
+          "description": "iCalendar RRULE, e.g. FREQ=WEEKLY."
+        },
+        "config_entry_id": {
+          "name": "Frame",
+          "description": "Which Skylight frame to use. Only needed when several are set up."
+        }
+      }
+    },
     "set_event_assignees": {
       "name": "Set event assignees",
       "description": "Change which family members a calendar event belongs to. The calendar dialog can't show assignees, so use this.",
@@ -232,7 +304,7 @@
     },
     "list_recipes": {
       "name": "List recipes",
-      "description": "Return every recipe with parsed ingredients and instructions.",
+      "description": "Return every recipe with parsed ingredients and instructions, plus the meal slots and whether Sidekick is available.",
       "fields": {
         "config_entry_id": {
           "name": "Frame",
@@ -410,7 +482,11 @@
       "fields": {
         "file_path": {
           "name": "File path",
-          "description": "Image path on the Home Assistant machine, in an allowed folder such as /config/www."
+          "description": "Image path on the Home Assistant machine, in an allowed folder such as /config/www. Use this or Upload."
+        },
+        "upload_id": {
+          "name": "Upload",
+          "description": "A photo uploaded to Home Assistant. Use this or File path."
         },
         "meal_slot": {
           "name": "Meal slot",

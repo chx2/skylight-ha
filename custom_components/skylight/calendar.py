@@ -31,6 +31,7 @@ from .models import (
     MealSlot,
     Recipe,
     add_assignee_footer,
+    event_in_calendar,
     strip_assignee_footer,
 )
 
@@ -297,11 +298,7 @@ class SourceCalendar(_EventCalendar):
 
     def _matches(self, event: Event) -> bool:
         src = self._source
-        if src is None:
-            return False
-        if event.source_calendar_id:
-            return event.source_calendar_id == src.id
-        return bool(src.source_id) and event.calendar_id == src.source_id
+        return src is not None and event_in_calendar(event, src)
 
     def _create_extras(self) -> dict[str, Any]:
         src = self._source

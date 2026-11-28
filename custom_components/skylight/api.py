@@ -332,6 +332,10 @@ class SkylightAPI:
             out.append({"id": str(fid), "name": name})
         return out
 
+    async def get_plus_access(self) -> dict:
+        """Skylight Plus status for the account. Response attributes are UNVERIFIED."""
+        return await self._request("GET", "/plus_access", cacheable=True)
+
     async def get_frame(self, frame_id: str) -> dict:
         return await self._request("GET", f"/frames/{frame_id}", cacheable=True)
 

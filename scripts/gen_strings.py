@@ -16,6 +16,7 @@ MULTI = {"text": {"multiple": True}}
 BOOL = {"boolean": {}}
 DATE = {"date": {}}
 TIME = {"time": {}}
+DATETIME = {"datetime": {}}
 APPLY = {"select": {"options": ["one", "future", "all"], "translation_key": "apply_to"}}
 
 
@@ -27,12 +28,29 @@ RECIPE = ("Recipe", "Recipe name (exact, any case) or id.", True, TEXT)
 SLOT = ("Meal slot", "Meal slot name as shown in Skylight (e.g. Dinner).", False, TEXT)
 
 SERVICES = {
+    "get_calendar": ("Get calendar", "Return events with who they're for, planned meals, family members and connected calendars. Used by the Skylight calendar card.", {
+        "start_date": ("Start date", "First day. Default: today.", False, DATE),
+        "end_date": ("End date", "The day after the last day. Default: a week after the start. At most 62 days.", False, DATE),
+        "include_meals": ("Include meals", "Also return planned meals. Default: on.", False, BOOL),
+    }),
+    "create_event": ("Create event", "Add a calendar event and choose who it's for.", {
+        "summary": ("Title", "Event name.", True, TEXT),
+        "start_date_time": ("Start time", "For a timed event. Use with End time.", False, DATETIME),
+        "end_date_time": ("End time", "For a timed event.", False, DATETIME),
+        "start_date": ("Start date", "For an all-day event. Use with End date.", False, DATE),
+        "end_date": ("End date", "For an all-day event: the day after the last day.", False, DATE),
+        "assignees": ("Assignees", "Family member names or ids.", False, MULTI),
+        "calendar": ("Calendar", "Name or id of a connected calendar. Default: your Skylight default calendar.", False, TEXT),
+        "location": ("Location", "Where it is.", False, TEXT),
+        "description": ("Description", "Notes.", False, {"text": {"multiline": True}}),
+        "rrule": ("Repeat rule", "iCalendar RRULE, e.g. FREQ=WEEKLY.", False, TEXT),
+    }),
     "set_event_assignees": ("Set event assignees", "Change which family members a calendar event belongs to. The calendar dialog can't show assignees, so use this.", {
         "event_id": ("Event ID", "The event's id (event_id attribute of a Skylight calendar, or the uid in calendar.get_events).", True, TEXT),
         "assignees": ("Assignees", "Family member names or ids. An empty list un-assigns everyone.", True, MULTI),
         "apply_to": ("Apply to", "For repeating events: this one, this and future, or all. Default: all.", False, APPLY),
     }),
-    "list_recipes": ("List recipes", "Return every recipe with parsed ingredients and instructions.", {}),
+    "list_recipes": ("List recipes", "Return every recipe with parsed ingredients and instructions, plus the meal slots and whether Sidekick is available.", {}),
     "create_recipe": ("Create recipe", "Add a recipe to the Recipe Box.", {
         "name": ("Name", "Recipe name.", True, TEXT),
         "ingredients": ("Ingredients", "One ingredient per entry.", False, MULTI),
@@ -72,7 +90,8 @@ SERVICES = {
         "meal_slot": SLOT,
     }),
     "import_recipe_from_photo": ("Import recipe from photo (Sidekick)", "Sidekick reads a photo of a recipe (cookbook, card). Needs Skylight Plus.", {
-        "file_path": ("File path", "Image path on the Home Assistant machine, in an allowed folder such as /config/www.", True, TEXT),
+        "file_path": ("File path", "Image path on the Home Assistant machine, in an allowed folder such as /config/www. Use this or Upload.", False, TEXT),
+        "upload_id": ("Upload", "A photo uploaded to Home Assistant. Use this or File path.", False, {"file": {"accept": "image/*"}}),
         "meal_slot": SLOT,
     }),
     "generate_recipe": ("Generate recipe (Sidekick)", "Ask Sidekick to write a recipe. Needs Skylight Plus.", {

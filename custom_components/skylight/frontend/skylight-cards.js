@@ -16,6 +16,7 @@
  *   days: 14                               # length of the agenda
  *   people: [Alex]                         # who to show at first (default: everyone)
  *   show_meals: true
+ *   meal_slots: [Dinner]                   # which meals to show at first (default: all)
  *   recipes_path: /lovelace/recipes        # dashboard view with the recipe card
  *
  *   type: custom:skylight-add-recipe-card  # everything below is optional
@@ -105,6 +106,40 @@ const addMonths = (day, n) => {
 // Colours come from Skylight and go into a style attribute, so only allow hex.
 const safeColor = (c) => (/^#[0-9a-f]{3,8}$/i.test(c || "") ? c : "var(--secondary-text-color)");
 
+// Skylight's entities of one kind, found by what they are, so renaming them is fine.
+const skylightEntities = (hass, domain, key) =>
+  Object.keys(hass.entities || {}).filter((id) => {
+    const entity = hass.entities[id];
+    return entity.platform === "skylight" && entity.translation_key === key && id.startsWith(`${domain}.`);
+  });
+
+// The first one, or the one on the same frame as `like`. "" when there's none.
+function findEntity(hass, domain, key, like) {
+  const ids = skylightEntities(hass, domain, key);
+  const frame = like && hass.entities?.[like]?.device_id;
+  return (frame ? ids.find((id) => hass.entities[id].device_id === frame) : ids[0]) || "";
+}
+
+// Leave out settings that have no value.
+const filled = (config) => Object.fromEntries(Object.entries(config).filter(([, value]) => value));
+
+function recipeStub(hass, entity = findEntity(hass, "todo", "recipe_box")) {
+  return { entity, ...filled({ meal_slot_entity: findEntity(hass, "select", "meal_slot", entity) }) };
+}
+
+function mealPlanStub(hass, entity = findEntity(hass, "calendar", "meal_plan")) {
+  return {
+    entity,
+    ...filled({
+      recipe_entity: findEntity(hass, "todo", "recipe_box", entity),
+      meal_slot_entity: findEntity(hass, "select", "meal_slot", entity),
+    }),
+  };
+}
+
+// Changing any of these means a card needs different data.
+const DATA_SETTINGS = ["entity", "recipe_entity", "meal_slot_entity", "config_entry_id", "days", "default_view"];
+
 const BASE_CSS = `
   :host { display:block; }
   ha-card { display:block; padding: 12px 16px 16px; }
@@ -130,6 +165,9 @@ const BASE_CSS = `
 
 class SkylightBase extends HTMLElement {
   static needsEntity = true;
+  static getConfigElement() {
+    return createEditor();
+  }
   constructor() {
     super();
     this.attachShadow({ mode: "open" });
@@ -137,9 +175,13 @@ class SkylightBase extends HTMLElement {
     this._busy = false;
   }
   setConfig(config) {
-    if (!config || (this.constructor.needsEntity && !config.entity)) throw new Error("Set 'entity'");
+    if (!config || (this.constructor.needsEntity && !config.entity)) {
+      throw new Error("Choose an entity in this card's settings");
+    }
+    const old = this._config;
     this._config = config;
     this._render();
+    if (this._hass && this._load && (!old || DATA_SETTINGS.some((key) => old[key] !== config[key]))) this._load();
   }
   get _entryData() {
     return this._config.config_entry_id ? { config_entry_id: this._config.config_entry_id } : {};
@@ -255,9 +297,7 @@ class SkylightRecipeCard extends SkylightBase {
     return this._items.filter((i) => !q || i.name.toLowerCase().includes(q) || i.description.toLowerCase().includes(q));
   }
   static getStubConfig(hass) {
-    const todo = Object.keys(hass.states).find((e) => e.startsWith("todo.") && e.endsWith("recipe_box"));
-    const slot = Object.keys(hass.states).find((e) => e.startsWith("select.") && e.endsWith("meal_slot"));
-    return { entity: todo || "todo.recipe_box", meal_slot_entity: slot };
+    return recipeStub(hass);
   }
   set hass(hass) {
     this._hass = hass;
@@ -271,11 +311,23 @@ class SkylightRecipeCard extends SkylightBase {
   async _load() {
     if (!this._hass || !this._config) return;
     try {
-      const res = await this._hass.callWS({ type: "todo/item/list", entity_id: this._config.entity });
+      const entity = this._config.entity;
+      const res = await this._hass.callWS({ type: "todo/item/list", entity_id: entity });
+      if (entity !== this._config.entity) return; // the setting changed meanwhile
+      if (this._loadFailed) this._msg = null;
+      this._loadFailed = false;
       this._items = (res.items || []).map((i) => ({ id: i.uid, name: i.summary, description: i.description || "" }));
       this._items.sort((a, b) => a.name.localeCompare(b.name));
     } catch (err) {
-      this._msg = { ok: false, text: `Couldn't load recipes: ${err.message || err}` };
+      const missing = !this._hass.states[this._config.entity];
+      this._loadFailed = true;
+      this._items = [];
+      this._msg = {
+        ok: false,
+        text: missing
+          ? `${this._config.entity} doesn't exist. Edit this card and choose your Recipe Box.`
+          : `Couldn't load recipes: ${err.message || err}`,
+      };
     }
     this._render();
   }
@@ -460,12 +512,7 @@ class SkylightMealPlanCard extends SkylightBase {
     this._adding = null; // {date, slot}
   }
   static getStubConfig(hass) {
-    const find = (d, s) => Object.keys(hass.states).find((e) => e.startsWith(d) && e.endsWith(s));
-    return {
-      entity: find("calendar.", "meal_plan") || "calendar.meal_plan",
-      recipe_entity: find("todo.", "recipe_box"),
-      meal_slot_entity: find("select.", "meal_slot"),
-    };
+    return mealPlanStub(hass);
   }
   set hass(hass) {
     this._hass = hass;
@@ -608,6 +655,11 @@ class SkylightMealPlanCard extends SkylightBase {
 // ── Calendar card ────────────────────────────────────────────────────────
 
 const REFRESH_MS = 5 * 60 * 1000;
+
+// Home Assistant makes a new preview card for every edit, down to each letter
+// typed. A new card can use what the last one just loaded instead of asking again.
+const REUSE_MS = 15 * 1000;
+const recentCalendars = new Map();
 const WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
 const REPEATS = [
   ["", "Doesn't repeat"],
@@ -628,27 +680,60 @@ class SkylightCalendarCard extends SkylightBase {
     this._request = 0;
     this._cursor = null; // first day of the month or agenda being shown
     this._day = null; // selected day
-    this._filters = { people: [], meals: true, calendar: "" };
+    this._filters = { people: [], meals: true, slots: [], calendar: "" };
   }
   static getStubConfig() {
     return {};
   }
   setConfig(config) {
-    this._view = config?.default_view === "agenda" ? "agenda" : "month";
+    if (!this._config || this._config.default_view !== config?.default_view) {
+      this._view = config?.default_view === "agenda" ? "agenda" : "month";
+    }
     const defaults = [config?.config_entry_id || "", config?.people || [], config?.show_meals !== false];
+    // Only added when used, so updating doesn't reset filters people already have.
+    if (config?.meal_slots?.length) defaults.push(config.meal_slots);
     // The defaults are part of the key, so changing them in YAML takes effect.
     this._storageKey = `skylight-calendar:${JSON.stringify(defaults)}`;
-    this._filters = { people: null, meals: config?.show_meals !== false, calendar: "" };
+    this._filters = { people: null, meals: config?.show_meals !== false, slots: null, calendar: "" };
     try {
       const saved = JSON.parse(localStorage.getItem(this._storageKey));
       if (saved && Array.isArray(saved.people)) {
-        this._filters = { people: saved.people, meals: !!saved.meals, calendar: String(saved.calendar || "") };
+        this._filters = {
+          people: saved.people,
+          meals: !!saved.meals,
+          slots: Array.isArray(saved.slots) ? saved.slots : null, // saved before 0.2.0
+          calendar: String(saved.calendar || ""),
+        };
       }
     } catch (err) {
       // Storage is unavailable or corrupt: use the defaults.
     }
     super.setConfig(config);
-    if (this._hass) this._load();
+    if (this._data) {
+      this._chooseFilters();
+      this._render();
+    }
+  }
+  // Turn `people` and `meal_slots` into the starting filters, unless some were saved.
+  _chooseFilters() {
+    const wanted = (names) => [].concat(names || []).map((n) => String(n).toLowerCase());
+    if (this._filters.people === null) {
+      const people = wanted(this._config.people);
+      this._filters.people = this._data.members
+        .filter((m) => people.includes(m.name.toLowerCase()) || people.includes(m.id))
+        .map((m) => m.id);
+    }
+    if (this._filters.slots === null) {
+      const slots = wanted(this._config.meal_slots);
+      this._filters.slots = this._slots().filter((s) => slots.includes(s.toLowerCase()));
+    }
+  }
+  _slots() {
+    return this._data?.meal_slots || [];
+  }
+  // The chosen meal categories. None means all of them.
+  _slotFilter() {
+    return (this._filters.slots || []).filter((slot) => this._slots().includes(slot));
   }
   connectedCallback() {
     this._timer = setInterval(() => {
@@ -662,7 +747,7 @@ class SkylightCalendarCard extends SkylightBase {
   set hass(hass) {
     const first = !this._hass;
     this._hass = hass;
-    if (first) this._load();
+    if (first) this._load(true);
   }
   get _lang() {
     return this._hass?.locale?.language || undefined;
@@ -708,22 +793,28 @@ class SkylightCalendarCard extends SkylightBase {
   _agendaDays() {
     return Math.min(60, Math.max(1, Math.round(Number(this._config.days)) || 14));
   }
-  async _load() {
+  async _fetch(start, end, reuse) {
+    const data = { start_date: start, end_date: end };
+    const key = JSON.stringify([this._config.config_entry_id || "", start, end]);
+    const recent = recentCalendars.get(key);
+    if (reuse && recent && Date.now() - recent.at < REUSE_MS) return recent.result;
+    const result = this._service("get_calendar", data, true);
+    recentCalendars.clear(); // only the newest is worth keeping
+    recentCalendars.set(key, { at: Date.now(), result });
+    result.catch(() => recentCalendars.delete(key));
+    return result;
+  }
+  async _load(reuse = false) {
     if (!this._hass || !this._config) return;
     if (!this._cursor) this._cursor = this._day = this._today();
     const request = ++this._request;
     const { start, days } = this._range();
     try {
-      const res = await this._service("get_calendar", { start_date: start, end_date: addDays(start, days) }, true);
+      const res = await this._fetch(start, addDays(start, days), reuse);
       if (request !== this._request) return; // a newer load is on its way
       this._data = res.response;
       this._loadError = null;
-      if (this._filters.people === null) {
-        const wanted = (this._config.people || []).map((n) => String(n).toLowerCase());
-        this._filters.people = this._data.members
-          .filter((m) => wanted.includes(m.name.toLowerCase()) || wanted.includes(m.id))
-          .map((m) => m.id);
-      }
+      this._chooseFilters();
     } catch (err) {
       if (request !== this._request) return;
       this._loadError = `Couldn't load the calendar: ${err?.message || err}`;
@@ -772,7 +863,8 @@ class SkylightCalendarCard extends SkylightBase {
       }
     }
     if (this._filters.meals) {
-      for (const meal of this._data.meals) put(meal.date, { meal, day: meal.date, sort: "~" });
+      const slots = this._slotFilter();
+      for (const meal of this._data.meals) if (!slots.length || slots.includes(meal.slot)) put(meal.date, { meal, day: meal.date, sort: "~" });
     }
     Object.values(days).forEach((list) => list.sort((a, b) => (a.sort < b.sort ? -1 : a.sort > b.sort ? 1 : 0)));
     return days;
@@ -842,6 +934,7 @@ class SkylightCalendarCard extends SkylightBase {
   _browseHtml() {
     const people = this._people();
     const calendar = this._calendarFilter();
+    const slots = this._slotFilter();
     const chip = (id, label, color) =>
       `<button class="chip" id="person-${esc(id)}" data-person="${esc(id)}" aria-pressed="${people.includes(id)}">
         <span class="dot" style="--c:${safeColor(color)}"></span>${esc(label)}</button>`;
@@ -856,8 +949,17 @@ class SkylightCalendarCard extends SkylightBase {
               .join("")}</select>`
           : ""
       }
-      ${people.length || calendar ? `<button class="flat" id="clear">Show everyone</button>` : ""}
-    </div>`;
+      ${people.length || calendar || slots.length ? `<button class="flat" id="clear">Clear filters</button>` : ""}
+    </div>${
+      this._filters.meals && this._slots().length > 1
+        ? `<div class="row filters" role="group" aria-label="Meals to show"><span class="muted">Meals:</span>${this._slots()
+            .map(
+              (slot, i) =>
+                `<button class="chip" id="slot-${i}" data-slot="${esc(slot)}" aria-pressed="${slots.includes(slot)}">${esc(slot)}</button>`
+            )
+            .join("")}</div>`
+        : ""
+    }`;
     const items = this._itemsByDay();
     if (this._view === "month") return filters + this._monthHtml(items) + this._dayHtml(this._day, items[this._day] || []);
     const days = Object.keys(items).sort();
@@ -1009,12 +1111,19 @@ class SkylightCalendarCard extends SkylightBase {
       this._filters.meals = !this._filters.meals;
       this._saveFilters();
     });
+    all("[data-slot]", (el) => {
+      const slots = this._slotFilter();
+      const slot = el.dataset.slot;
+      this._filters.slots = slots.includes(slot) ? slots.filter((s) => s !== slot) : [...slots, slot];
+      this._saveFilters();
+    });
     $("calendar")?.addEventListener("change", (e) => {
       this._filters.calendar = e.target.value;
       this._saveFilters();
     });
     on("clear", () => {
       this._filters.people = [];
+      this._filters.slots = [];
       this._filters.calendar = "";
       this._saveFilters();
     });
@@ -1261,7 +1370,225 @@ class SkylightAddRecipeCard extends SkylightBase {
   }
 }
 
+// ── Visual editor ────────────────────────────────────────────────────────
+
+const text = { text: {} };
+const oneOf = (options) => ({ select: { mode: "dropdown", options: options.map(([value, label]) => ({ value, label })) } });
+const pick = (hass, domain, key) => {
+  const found = skylightEntities(hass, domain, key);
+  // Without a match, at least keep to Skylight's entities of the right kind.
+  return { entity: found.length ? { include_entities: found } : { filter: { domain, integration: "skylight" } } };
+};
+const daysUpTo = (max) => ({ number: { min: 1, max, step: 1, mode: "box" } });
+
+const FIELDS = {
+  title: ["Title"],
+  entity: ["Recipe Box"],
+  meal_slot_entity: ["Meal slots", "Needed to plan meals from this card."],
+  recipe_entity: ["Recipe Box", "Suggests your recipes when you add a meal."],
+  default_view: ["View to start with"],
+  days: ["Days to show"],
+  people: ["People to show at first", "Leave empty to show everyone. Changing this resets the filters saved in each browser."],
+  show_meals: ["Show the meal plan at first", "Changing this resets the filters saved in each browser."],
+  meal_slots: ["Meals to show at first", "Leave empty to show them all. Changing this resets the filters saved in each browser."],
+  recipes_path: ["Recipes view", "The dashboard view with your recipe card, if it isn't on this one."],
+  sidekick: ["Sidekick options"],
+  config_entry_id: ["Frame", "Needed when you have more than one Skylight frame."],
+};
+
+// What each card's form contains. `defaults` are shown, but not saved, when unset.
+const EDITORS = {
+  "skylight-calendar-card": {
+    usesChoices: true,
+    defaults: { default_view: "month", days: 14, show_meals: true },
+    labels: { days: ["Days in the agenda"] },
+    schema: (hass, people, slots) => [
+      { name: "title", selector: text },
+      { name: "default_view", selector: oneOf([["month", "Month"], ["agenda", "Agenda"]]) },
+      { name: "days", selector: daysUpTo(60) },
+      { name: "people", selector: { select: { mode: "dropdown", multiple: true, custom_value: true, options: people } } },
+      { name: "show_meals", selector: { boolean: {} } },
+      { name: "meal_slots", selector: { select: { mode: "dropdown", multiple: true, custom_value: true, options: slots } } },
+      { name: "recipes_path", selector: { navigation: {} } },
+    ],
+  },
+  "skylight-recipe-card": {
+    defaults: {},
+    schema: (hass) => [
+      { name: "entity", required: true, selector: pick(hass, "todo", "recipe_box") },
+      { name: "meal_slot_entity", selector: pick(hass, "select", "meal_slot") },
+      { name: "title", selector: text },
+    ],
+  },
+  "skylight-add-recipe-card": {
+    defaults: { sidekick: "auto" },
+    schema: () => [
+      { name: "title", selector: text },
+      { name: "sidekick", selector: oneOf([["auto", "Show unless Skylight says no"], ["always", "Always show"], ["never", "Never show"]]) },
+      { name: "recipes_path", selector: { navigation: {} } },
+    ],
+  },
+  "skylight-meal-plan-card": {
+    defaults: { days: 7 },
+    labels: { entity: ["Meal plan"] },
+    schema: (hass) => [
+      { name: "entity", required: true, selector: pick(hass, "calendar", "meal_plan") },
+      { name: "recipe_entity", selector: pick(hass, "todo", "recipe_box") },
+      { name: "meal_slot_entity", selector: pick(hass, "select", "meal_slot") },
+      { name: "days", selector: daysUpTo(14) },
+      { name: "title", selector: text },
+    ],
+  },
+};
+
+const SIDEKICK_TO_FORM = new Map([[true, "always"], [false, "never"]]);
+const SIDEKICK_FROM_FORM = { always: true, never: false };
+
+class SkylightCardEditor extends HTMLElement {
+  constructor() {
+    super();
+    this._members = [];
+    this._slots = [];
+    this._choicesFor = null;
+  }
+  set hass(hass) {
+    this._hass = hass;
+    this._update();
+  }
+  setConfig(config) {
+    this._config = config;
+    this._update();
+  }
+  get _editor() {
+    return EDITORS[String(this._config.type).replace(/^custom:/, "")];
+  }
+  // Two people can share a name; only their ids tell them apart.
+  _memberValue(member) {
+    const same = this._members.filter((m) => m.name.toLowerCase() === member.name.toLowerCase());
+    return same.length > 1 ? member.id : member.name;
+  }
+  // The family members and meal categories on the chosen frame.
+  async _loadChoices() {
+    const entry = this._config.config_entry_id || "";
+    if (this._choicesFor === entry) return;
+    this._choicesFor = entry;
+    let found = {};
+    try {
+      const data = { include_meals: false, ...(entry ? { config_entry_id: entry } : {}) };
+      found = (await this._hass.callService("skylight", "get_calendar", data, undefined, false, true)).response;
+    } catch (err) {
+      // Names can still be typed in.
+    }
+    if (this._choicesFor !== entry) return; // another frame was chosen meanwhile
+    this._members = found.members || [];
+    this._slots = found.meal_slots || [];
+    this._update();
+  }
+  _toForm() {
+    const data = { ...this._editor.defaults };
+    for (const [key, value] of Object.entries(this._config)) if (value !== undefined) data[key] = value;
+    if (SIDEKICK_TO_FORM.has(data.sidekick)) data.sidekick = SIDEKICK_TO_FORM.get(data.sidekick);
+    if (data.people) {
+      // Names match in any case, and ids work too, so show them as the same choice.
+      data.people = [].concat(data.people).map((person) => {
+        const wanted = String(person).toLowerCase();
+        const member = this._members.find((m) => m.id === String(person) || m.name.toLowerCase() === wanted);
+        return member ? this._memberValue(member) : String(person);
+      });
+    }
+    if (data.meal_slots) {
+      data.meal_slots = []
+        .concat(data.meal_slots)
+        .map((slot) => this._slots.find((s) => s.toLowerCase() === String(slot).toLowerCase()) || String(slot));
+    }
+    return data;
+  }
+  // Only the fields on the form are touched, so any other YAML is kept as it is.
+  _fromForm(data, names) {
+    const config = { ...this._config };
+    const shown = this._toForm();
+    for (const name of names) {
+      let value = data[name];
+      if (JSON.stringify(value) === JSON.stringify(shown[name])) continue; // not edited
+      const empty = value === undefined || value === null || value === "" || (Array.isArray(value) && !value.length);
+      if (empty || value === this._editor.defaults[name]) delete config[name];
+      else config[name] = name === "sidekick" ? SIDEKICK_FROM_FORM[value] : value;
+    }
+    return config;
+  }
+  _update() {
+    if (!this._hass || !this._config || !this._editor) return;
+    if (this._editor.usesChoices) this._loadChoices();
+    const people = this._members.map((m) => ({ value: this._memberValue(m), label: m.name }));
+    const slots = this._slots.map((slot) => ({ value: slot, label: slot }));
+    const schema = this._editor.schema(this._hass, people, slots);
+    const frames = new Set(skylightEntities(this._hass, "todo", "recipe_box").map((id) => this._hass.entities[id].device_id));
+    if (frames.size > 1 || this._config.config_entry_id) {
+      schema.push({ name: "config_entry_id", selector: { config_entry: { integration: "skylight" } } });
+    }
+    if (!this._form) {
+      this._form = document.createElement("ha-form");
+      const words = (name) => this._editor.labels?.[name] || FIELDS[name] || [name];
+      this._form.computeLabel = (field) => words(field.name)[0];
+      this._form.computeHelper = (field) => words(field.name)[1];
+      this._form.addEventListener("value-changed", (ev) => {
+        ev.stopPropagation();
+        const config = this._fromForm(ev.detail.value, this._schema.map((field) => field.name));
+        this._config = config;
+        this._update();
+        this.dispatchEvent(new CustomEvent("config-changed", { detail: { config }, bubbles: true, composed: true }));
+      });
+      this.appendChild(this._form);
+    }
+    // Home Assistant updates hass constantly. A new schema would redraw open menus.
+    if (JSON.stringify(schema) !== JSON.stringify(this._schema)) this._form.schema = this._schema = schema;
+    this._form.hass = this._hass;
+    const data = this._toForm();
+    if (JSON.stringify(data) !== JSON.stringify(this._form.data)) this._form.data = data;
+  }
+}
+
+// Home Assistant only loads its form component when something needs it. The
+// edit dialog normally has by now; if not, a built-in card's editor loads it.
+async function createEditor() {
+  if (!customElements.get("ha-form") && window.loadCardHelpers) {
+    try {
+      const helpers = await window.loadCardHelpers();
+      const card = await helpers.createCardElement({ type: "button" });
+      await card.constructor.getConfigElement?.();
+    } catch (err) {
+      // The form appears if Home Assistant loads it later. YAML always works.
+    }
+  }
+  return document.createElement("skylight-card-editor");
+}
+
+// ── Card picker ──────────────────────────────────────────────────────────
+
+const DOCS = "https://github.com/chx2/skylight-ha#";
+
+// Cards to offer when someone starts from a Skylight entity.
+function suggestFor(type) {
+  return (hass, entityId) => {
+    const entity = hass.entities?.[entityId];
+    if (entity?.platform !== "skylight") return null;
+    const domain = entityId.split(".")[0];
+    const key = entity.translation_key;
+    const make = (config) => ({ config: { type: `custom:${type}`, ...config } });
+    if (domain === "todo" && key === "recipe_box") {
+      if (type === "skylight-recipe-card") return make(recipeStub(hass, entityId));
+      if (type === "skylight-add-recipe-card") return make({});
+    }
+    if (domain === "calendar") {
+      if (key === "meal_plan") return type === "skylight-meal-plan-card" ? make(mealPlanStub(hass, entityId)) : null;
+      if (type === "skylight-calendar-card") return make({});
+    }
+    return null;
+  };
+}
+
 for (const [name, card] of [
+  ["skylight-card-editor", SkylightCardEditor],
   ["skylight-recipe-card", SkylightRecipeCard],
   ["skylight-meal-plan-card", SkylightMealPlanCard],
   ["skylight-calendar-card", SkylightCalendarCard],
@@ -1272,8 +1599,30 @@ for (const [name, card] of [
 
 window.customCards = window.customCards || [];
 window.customCards.push(
-  { type: "skylight-calendar-card", name: "Skylight calendar", description: "Family calendar with people and meal filters. Choose who new events are for." },
-  { type: "skylight-recipe-card", name: "Skylight recipes", description: "Browse your recipes, each on its own page." },
-  { type: "skylight-add-recipe-card", name: "Skylight add recipe", description: "Add a recipe from a link, a photo or a description with Sidekick, or write it yourself." },
-  { type: "skylight-meal-plan-card", name: "Skylight meal plan", description: "Weekly Skylight meal plan." }
+  ...[
+    {
+      type: "skylight-calendar-card",
+      name: "Skylight calendar",
+      description: "Family calendar with people and meal filters. Choose who new events are for.",
+      documentationURL: `${DOCS}the-skylight-calendar-card`,
+    },
+    {
+      type: "skylight-recipe-card",
+      name: "Skylight recipes",
+      description: "Browse your recipes, each on its own page.",
+      documentationURL: `${DOCS}recipe-pages`,
+    },
+    {
+      type: "skylight-add-recipe-card",
+      name: "Skylight add recipe",
+      description: "Add a recipe from a link, a photo or a description with Sidekick, or write it yourself.",
+      documentationURL: `${DOCS}adding-recipes`,
+    },
+    {
+      type: "skylight-meal-plan-card",
+      name: "Skylight meal plan",
+      description: "Plan your meals for the week.",
+      documentationURL: `${DOCS}meal-planning`,
+    },
+  ].map((card) => ({ ...card, preview: true, getEntitySuggestion: suggestFor(card.type) }))
 );

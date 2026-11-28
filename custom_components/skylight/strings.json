@@ -210,7 +210,7 @@
   "services": {
     "get_calendar": {
       "name": "Get calendar",
-      "description": "Return events with who they're for, planned meals, family members and connected calendars. Used by the Skylight calendar card.",
+      "description": "Return events with who they're for, planned meals, meal slots, family members and connected calendars. Used by the Skylight calendar card.",
       "fields": {
         "start_date": {
           "name": "Start date",

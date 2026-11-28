@@ -206,6 +206,10 @@ type: custom:skylight-add-recipe-card
 
 - [ ] **Calendar card, adding events:** **Who's it for?** lists everyone on the frame. Add `HA Test 6` for two people, and an all-day `HA Test 7` lasting two days. Both show the right days and people here and on the frame. Delete them afterwards from Home Assistant's Calendar page.
 - [ ] **Calendar card, filters:** try each person, **Unassigned**, **Meal plan** and a connected calendar. Reload the page: your filters are still set.
+- [ ] **Calendar card, meals:** try one meal category, then several. The list matches the categories on your frame, including any you've added. Turn off **Meal plan**: the categories are hidden. Reload the page: your choices are still set.
+- [ ] **Card picker:** under **By card**, all four cards have previews. Under **By entity**, the Recipe Box suggests the recipe and add recipe cards, the meal plan calendar suggests the meal plan card, and your other Skylight calendars suggest the calendar card.
+- [ ] **Visual editors:** open each card's editor. Opening it doesn't change its YAML. The calendar's lists show your family members and meal categories. Change each setting, save the card and reload the page.
+- [ ] **Visual editors, existing YAML:** edit an add recipe card that has `sidekick: false`. It shows **Never show**, and changing only the title keeps `sidekick: false`.
 - [ ] **Calendar card, dates:** go forward six months. Events there still load.
 - [ ] **Recipe pages:** open a recipe, use **‹** and **›**, then your phone's back button, which returns to the list. Reload on a recipe's page: the same recipe opens.
 - [ ] **Open recipe:** put the calendar card on a different view from the recipe card and set `recipes_path`. **Open recipe** on a meal goes to that recipe's page.

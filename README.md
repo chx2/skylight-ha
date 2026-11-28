@@ -62,7 +62,7 @@ If Skylight changes its sign-in page and direct sign-in fails, setup shows a lin
 
 Entity IDs below assume a frame named **Family** and a family member named **Alex**. Look up yours under **Settings → Devices & services → Skylight → your frame**.
 
-1. **Add the Skylight cards** to a dashboard (edit dashboard → **Add card** → search "Skylight"):
+1. **Add the Skylight cards** to a dashboard. Edit the dashboard, select **Add card**, open the **By card** tab and search for "Skylight". You can also start from **By entity**: pick your Recipe Box or a Skylight calendar to see the cards that use it. Every card has a visual editor, so you don't need to write YAML:
    - **Skylight calendar**: your family calendar, with filters for people and meals. Choose who new events are for from a dropdown.
    - **Skylight recipes**: each recipe on its own page. Search, edit and plan recipes, and add their ingredients to your grocery list.
    - **Skylight add recipe**: add a recipe from a link, a photo or a description with Sidekick, or write it yourself.
@@ -84,7 +84,7 @@ The [example dashboard](#example-dashboard) puts all of this on one page.
 
 #### The Skylight calendar card
 
-Use this card to choose people when you add an event. It needs no settings:
+Use this card to choose people when you add an event. It needs no settings. You can change these in the visual editor or in YAML:
 
 ```yaml
 type: custom:skylight-calendar-card
@@ -94,12 +94,13 @@ default_view: month             # or agenda
 days: 14                        # how many days the agenda shows (up to 60)
 people: [Alex]                  # who to show at first; default: everyone
 show_meals: true                # whether meals are shown at first
+meal_slots: [Dinner]            # which meal categories to show at first; default: all
 recipes_path: /family/recipes   # the dashboard view with your recipe card
 ```
 
 - **Add event** opens a form where **Who's it for?** lists your Skylight family members. Tick as many as you like, or none.
-- **Filters:** tap people to show only their events, and tap again to remove them. With nobody chosen, everyone's events are shown. **Unassigned** shows events that aren't for anyone in particular. **Meal plan** shows or hides meals, whoever you've chosen. If you have more than one connected calendar, you can also show just one.
-- Each browser remembers its filters. Changing `people` or `show_meals` resets them.
+- **Filters:** tap people to show only their events, and tap again to remove them. With nobody chosen, everyone's events are shown. **Unassigned** shows events that aren't for anyone in particular. **Meal plan** shows or hides meals, whoever you've chosen. While meals are shown, **Meals** lists your frame's categories, such as Breakfast, Lunch and Dinner, including any you've added. Choose one or more, or none to see them all. If you have more than one connected calendar, you can also show just one.
+- Each browser remembers its filters. **Clear filters** clears the people, meal category and calendar filters. Changing `people`, `show_meals` or `meal_slots` resets the saved filters.
 - **Open recipe** appears on meals with a recipe when the recipe card is on the same view, or `recipes_path` is set.
 - To edit or delete events, use Home Assistant's Calendar page. To change who an existing event is for, use `skylight.set_event_assignees`.
 - The card refreshes every 5 minutes, and straight after you add an event. Add `config_entry_id` if you have several frames.
@@ -480,7 +481,11 @@ Changes made in Home Assistant refresh straight away. Changes made on the frame 
 
 **There's no button to add an event on my calendar card.** Edit the card and turn on **Show add event** (`show_add_event: true`). It's off by default. The Calendar page in the sidebar always has the button.
 
-**The cards don't appear in the card picker.** Refresh the browser (Ctrl+F5), or clear the Companion app's frontend cache.
+**The cards don't appear in the card picker.** Look in the **By card** tab, or pick a Skylight calendar or your Recipe Box under **By entity**. If they're not there, see the next answer.
+
+**"Custom element doesn't exist", or a card is out of date after an update.** Your browser may still have the old page, because an open tab can reconnect after a restart without reloading. Restart Home Assistant fully, close every Home Assistant tab, open a new one and press Ctrl+F5. If that doesn't help, clear the site data for your Home Assistant address. In the Companion app, clear the frontend cache, then close and reopen the app.
+
+**The recipe card says an entity doesn't exist.** Edit the card and choose your Recipe Box. The entity IDs in this guide are examples, so yours may be different.
 
 **"Reauthentication required".** Skylight ended the session, for example after a password change or signing out everywhere. Open the notification and sign in again; nothing else changes.
 

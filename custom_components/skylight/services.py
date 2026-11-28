@@ -271,6 +271,7 @@ async def _get_calendar(hass: HomeAssistant, call: ServiceCall) -> ServiceRespon
         "calendars": [
             {"id": s.id, "name": s.name, "accepts_new_events": s.accepts_new_events} for s in sources
         ],
+        "meal_slots": _slot_names(rt),
         "events": [_event_dict(e, sources) for e in events if _overlaps(e, start, end)],
         "meals": await _meals_between(rt, start, end) if call.data["include_meals"] else [],
     }
@@ -343,13 +344,17 @@ async def _set_event_assignees(hass: HomeAssistant, call: ServiceCall) -> None:
     await rt.calendar.async_request_refresh()
 
 
+def _slot_names(rt: SkylightRuntime) -> list[str]:
+    return [s.name for s in rt.meals.data.slots if s.enabled] if rt.meals.data else []
+
+
 async def _list_recipes(hass: HomeAssistant, call: ServiceCall) -> ServiceResponse:
     rt = _entry_runtime(hass, call)
     data = rt.meals.data
     recipes = data.recipes.values() if data else []
     return {
         "recipes": [_recipe_dict(r, rt) for r in sorted(recipes, key=lambda r: r.summary.casefold())],
-        "meal_slots": [s.name for s in data.slots if s.enabled] if data else [],
+        "meal_slots": _slot_names(rt),
         "sidekick_available": data.sidekick_available if data else None,
     }
 

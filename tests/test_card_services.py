@@ -38,6 +38,8 @@ async def test_get_calendar(hass: HomeAssistant, aioclient_mock, setup_integrati
         "Family Google": True,
         "Holidays": False,
     }
+    # Every category on the frame, including Lunch, which has nothing planned.
+    assert resp["meal_slots"] == ["Breakfast", "Lunch", "Dinner"]
     events = {e["summary"]: e for e in resp["events"]}
     assert events["Dentist"]["assignee_ids"] == [p.ALEX]
     assert events["Dentist"]["calendar_id"] == "300"

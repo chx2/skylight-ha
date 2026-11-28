@@ -28,7 +28,7 @@ RECIPE = ("Recipe", "Recipe name (exact, any case) or id.", True, TEXT)
 SLOT = ("Meal slot", "Meal slot name as shown in Skylight (e.g. Dinner).", False, TEXT)
 
 SERVICES = {
-    "get_calendar": ("Get calendar", "Return events with who they're for, planned meals, family members and connected calendars. Used by the Skylight calendar card.", {
+    "get_calendar": ("Get calendar", "Return events with who they're for, planned meals, meal slots, family members and connected calendars. Used by the Skylight calendar card.", {
         "start_date": ("Start date", "First day. Default: today.", False, DATE),
         "end_date": ("End date", "The day after the last day. Default: a week after the start. At most 62 days.", False, DATE),
         "include_meals": ("Include meals", "Also return planned meals. Default: on.", False, BOOL),

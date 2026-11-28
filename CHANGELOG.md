@@ -4,6 +4,37 @@ All notable changes to this integration are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-11-28
+
+### Added
+
+- **Visual editors for all four cards**, so you no longer need YAML to set them up:
+  - Lists show your own family members, meal categories, dashboard views, and the right
+    Skylight entities. If you have more than one frame, you can choose which one to use.
+  - Defaults are shown but not saved, and other settings in your YAML are kept.
+- **The cards are easier to find when you add a card:**
+  - **By entity** suggests them when you pick the Recipe Box or a Skylight calendar,
+    including the meal plan.
+  - **By card** shows live previews and has help links.
+- **Meal category filters on the calendar card.** When meals are shown, you can choose one
+  or more categories, such as Breakfast, Lunch or Dinner. The list comes from your frame,
+  so it includes custom categories. `meal_slots` sets which are chosen at first. Filters
+  you've already saved are kept.
+- `skylight.get_calendar` also returns `meal_slots`.
+
+### Changed
+
+- New recipe and meal plan cards find your Skylight entities even if you've renamed them,
+  and choose ones from the same frame.
+- On the calendar card, **Show everyone** is now **Clear filters**. It clears the people,
+  meal category and calendar filters.
+
+### Fixed
+
+- If the Recipe Box chosen in a recipe card doesn't exist, the card now says which entity
+  is missing and how to fix it, instead of "Entity not found".
+- Cards load the right data straight away when their settings change.
+
 ## [0.1.0] - 2026-11-28
 
 ### Added
@@ -81,5 +112,6 @@ commits carried the placeholder version 4.0.0, which was never tagged or release
 - Frame controls, photo uploads and the latest photo.
 - The Skylight recipes and Skylight meal plan dashboard cards.
 
+[0.2.0]: https://github.com/chx2/skylight-ha/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/chx2/skylight-ha/compare/v0.0.1...v0.1.0
 [0.0.1]: https://github.com/chx2/skylight-ha/tree/v0.0.1

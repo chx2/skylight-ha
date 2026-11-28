@@ -65,7 +65,7 @@ Entity IDs below assume a frame named **Family** and a family member named **Ale
 1. **Add the two Skylight cards** to a dashboard (edit dashboard → **Add card** → search "Skylight"):
    - **Skylight recipes**: browse, search, edit and plan recipes, and add their ingredients to your grocery list.
    - **Skylight meal plan**: a week grid of meals you can add to and clear.
-2. **Add a calendar card** with `calendar.family_calendar` and a **to-do list card** for `todo.family_grocery` (or whatever your grocery list is called).
+2. **Add a calendar card** with `calendar.family_calendar` (turn on **Show add event** so you can add events from it) and a **to-do list card** for `todo.family_grocery` (or whatever your grocery list is called).
 3. Try it out: tick a recipe in the **Recipe Box** list. Its ingredients appear on your Skylight grocery list a moment later.
 
 The [example dashboard](#example-dashboard) puts all of this on one page.
@@ -79,6 +79,28 @@ The [example dashboard](#example-dashboard) puts all of this on one page.
 | `calendar.family_calendar` | Every event on the frame. New events go to your Skylight default calendar. |
 | `calendar.family_<calendar name>` | One per connected calendar (Google, iCloud, Skylight). New events here also land in Google or iCloud. Read-only feeds, such as holidays, can't be edited. |
 | `calendar.family_alex_calendar` | Only the events Alex is on. |
+
+**Adding events.** Use either of these:
+
+- **The Calendar page** in the sidebar always has an add-event button.
+- **A Calendar card on a dashboard** only shows the button when **Show add event** is on. Edit the card to turn it on, or add `show_add_event: true` to its YAML:
+
+  ```yaml
+  type: calendar
+  entities:
+    - calendar.family_calendar
+  show_add_event: true
+  add_event_style: below   # or header
+  ```
+
+Pick the calendar in the event dialog. Where the event goes depends on the calendar you pick:
+
+| Calendar picked | The new event |
+|---|---|
+| Frame calendar (`calendar.family_calendar`) | Goes to your Skylight default calendar |
+| A connected calendar, such as Google | Goes to that calendar, and shows up in Google or iCloud too |
+| A person's calendar | Is assigned to that person |
+| Meal plan | Plans a meal: name it `Dinner: Tacos` (see [meal planning](#meal-planning)) |
 
 **Assigning people.** Home Assistant's event editor has no "who is this for" field, so there are two ways to do it:
 
@@ -206,6 +228,7 @@ A full view, ready to paste: edit dashboard → ⋮ → **Raw configuration edit
           name: Dinner
         - type: calendar
           initial_view: listWeek
+          show_add_event: true
           entities:
             - calendar.family_calendar
     - title: Meals
@@ -393,6 +416,8 @@ Changes made in Home Assistant refresh straight away. Changes made on the frame 
 **A Sidekick action timed out.** Sidekick can be slow on long pages. The job keeps running in Skylight, and the recipe appears at the next refresh. You can raise the wait in options.
 
 **"… is not under an allowlist_external_dirs entry".** The file must be in a folder Home Assistant may read. `/config/www` works by default; for other folders, list them under `homeassistant: allowlist_external_dirs:` in `configuration.yaml` (include `/config/www` too).
+
+**There's no button to add an event on my calendar card.** Edit the card and turn on **Show add event** (`show_add_event: true`). It's off by default. The Calendar page in the sidebar always has the button.
 
 **The cards don't appear in the card picker.** Refresh the browser (Ctrl+F5), or clear the Companion app's frontend cache.
 

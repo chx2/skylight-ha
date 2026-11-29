@@ -14,7 +14,7 @@ Two parts:
 | `pytest` | Parsing; API request bodies, token refresh, ETag caching and S3 signing; password sign-in; config, reauth and options flows; setup and every entity; calendar create, update and delete (including recurrence scopes); meal plan; Recipe Box; chores; rewards; lists; every action; Sidekick polling; uploads; diagnostics redaction; migration from the old integration |
 | `ruff` | Lint and formatting |
 | `hassfest` | Home Assistant's validator for manifest, `services.yaml`, translations and config flow |
-| HACS action | HACS repository rules (needs the repository on GitHub) |
+| HACS action | HACS repository rules, including that `brand/icon.png` exists (needs the repository on GitHub) |
 | Generated-files check | `services.yaml` and `strings.json` match `scripts/gen_strings.py` |
 | `scripts/check_version.py` | `manifest.json`, `pyproject.toml` and the newest changelog entry have the same version |
 | `node --check` | The dashboard cards parse |
@@ -99,6 +99,11 @@ Open the Skylight device (Settings → Devices & services → Skylight → your 
 - [ ] **To-do lists:** Recipe Box, each Skylight list, each person's chores, Up-for-grabs chores, Task Box, each person's rewards.
 - [ ] **Sensors:** one "<slot> today" per meal slot **on your frame** (custom slot names included), each person's stars, and the diagnostic counts.
 - [ ] **Controls:** Recipe and Meal slot selects, the two recipe buttons, and the frame settings your frame supports.
+
+**Icon and logo:**
+
+- [ ] Settings → Devices & services shows the Skylight icon, in light and dark mode.
+- [ ] Settings → Marketplace shows the icon once Skylight is installed. If you added it from a link, a placeholder before that is expected.
 
 ### 3. Meals: the original bug ✅
 

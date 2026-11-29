@@ -514,6 +514,6 @@ Versions follow [Semantic Versioning](https://semver.org/). [CHANGELOG.md](CHANG
 
 ## Credits and license
 
-MIT licensed; see [LICENSE](LICENSE). Some sign-in, upload and chore-id code is adapted from earlier MIT-licensed work; see [NOTICE](NOTICE). API research drew on the community projects [chrischall/skylight-mcp](https://github.com/chrischall/skylight-mcp), [joshuaswarren/pyskylight](https://github.com/joshuaswarren/pyskylight) and [TheEagleByte/skylight-api](https://github.com/TheEagleByte/skylight-api).
+MIT licensed; see [LICENSE](LICENSE). Some sign-in, upload and chore-id code is adapted from earlier MIT-licensed work; see [NOTICE](NOTICE). The Skylight name and logo belong to their owner, aren't covered by the MIT license, and are only used to identify the service. API research drew on the community projects [chrischall/skylight-mcp](https://github.com/chrischall/skylight-mcp), [joshuaswarren/pyskylight](https://github.com/joshuaswarren/pyskylight) and [TheEagleByte/skylight-api](https://github.com/TheEagleByte/skylight-api).
 
 Developed with the help of an AI coding assistant (Claude, by Anthropic). See the note at the top.

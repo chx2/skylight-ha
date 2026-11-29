@@ -27,6 +27,9 @@ All notable changes to this integration are listed here. The format follows
     events**.
   - Only what you change is sent to Skylight. Read-only events, such as holiday feeds, show
     their details instead.
+- **Skylight's icon and logo**, so the integration is easier to recognise in Home Assistant.
+  The icon also shows in the Marketplace once the integration is installed. Before that, it
+  only shows if the integration is in the Marketplace's own list, not added from a link.
 - `skylight.update_event`: change an event. Fields left out stay the same.
 - `skylight.get_calendar` also returns `meal_slots`, and whether each event is `editable`.
 

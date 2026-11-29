@@ -67,6 +67,64 @@ create_event:
       selector:
         config_entry:
           integration: "skylight"
+update_event:
+  fields:
+    event_id:
+      required: true
+      selector:
+        text:
+    summary:
+      required: false
+      selector:
+        text:
+    start_date_time:
+      required: false
+      selector:
+        datetime:
+    end_date_time:
+      required: false
+      selector:
+        datetime:
+    start_date:
+      required: false
+      selector:
+        date:
+    end_date:
+      required: false
+      selector:
+        date:
+    assignees:
+      required: false
+      selector:
+        text:
+          multiple: true
+    location:
+      required: false
+      selector:
+        text:
+    description:
+      required: false
+      selector:
+        text:
+          multiline: true
+    rrule:
+      required: false
+      selector:
+        text:
+    apply_to:
+      required: false
+      selector:
+        select:
+          options:
+            - "one"
+            - "future"
+            - "all"
+          translation_key: "apply_to"
+    config_entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: "skylight"
 set_event_assignees:
   fields:
     event_id:

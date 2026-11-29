@@ -28,7 +28,7 @@ RECIPE = ("Recipe", "Recipe name (exact, any case) or id.", True, TEXT)
 SLOT = ("Meal slot", "Meal slot name as shown in Skylight (e.g. Dinner).", False, TEXT)
 
 SERVICES = {
-    "get_calendar": ("Get calendar", "Return events with who they're for, planned meals, family members and connected calendars. Used by the Skylight calendar card.", {
+    "get_calendar": ("Get calendar", "Return events with who they're for, planned meals, meal slots, family members and connected calendars. Used by the Skylight calendar card.", {
         "start_date": ("Start date", "First day. Default: today.", False, DATE),
         "end_date": ("End date", "The day after the last day. Default: a week after the start. At most 62 days.", False, DATE),
         "include_meals": ("Include meals", "Also return planned meals. Default: on.", False, BOOL),
@@ -44,6 +44,19 @@ SERVICES = {
         "location": ("Location", "Where it is.", False, TEXT),
         "description": ("Description", "Notes.", False, {"text": {"multiline": True}}),
         "rrule": ("Repeat rule", "iCalendar RRULE, e.g. FREQ=WEEKLY.", False, TEXT),
+    }),
+    "update_event": ("Update event", "Change a calendar event. Fields left out stay the same.", {
+        "event_id": ("Event ID", "The event's id (the id in get_calendar, or the uid in calendar.get_events).", True, TEXT),
+        "summary": ("Title", "New name.", False, TEXT),
+        "start_date_time": ("Start time", "For a timed event. Use with End time.", False, DATETIME),
+        "end_date_time": ("End time", "For a timed event.", False, DATETIME),
+        "start_date": ("Start date", "For an all-day event. Use with End date.", False, DATE),
+        "end_date": ("End date", "For an all-day event: the day after the last day.", False, DATE),
+        "assignees": ("Assignees", "Family member names or ids. Replaces who it's for. An empty list un-assigns everyone.", False, MULTI),
+        "location": ("Location", "New location. Empty text removes it.", False, TEXT),
+        "description": ("Description", "New notes. Empty text removes them.", False, {"text": {"multiline": True}}),
+        "rrule": ("Repeat rule", "iCalendar RRULE, e.g. FREQ=WEEKLY. Empty text stops it repeating. If the event already repeats, set Apply to as well.", False, TEXT),
+        "apply_to": ("Apply to", "For repeating events: this one, this and future, or all. Default: this one.", False, APPLY),
     }),
     "set_event_assignees": ("Set event assignees", "Change which family members a calendar event belongs to. The calendar dialog can't show assignees, so use this.", {
         "event_id": ("Event ID", "The event's id (event_id attribute of a Skylight calendar, or the uid in calendar.get_events).", True, TEXT),

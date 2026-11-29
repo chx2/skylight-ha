@@ -12,7 +12,8 @@ from homeassistant.util import dt as dt_util
 import pytest
 
 from custom_components.skylight.const import DOMAIN
-from custom_components.skylight.models import parse_plus_access
+from custom_components.skylight.models import parse_events, parse_plus_access, parse_source_calendars
+from custom_components.skylight.services import _event_dict
 
 from . import payloads as p
 from .conftest import calls
@@ -38,12 +39,16 @@ async def test_get_calendar(hass: HomeAssistant, aioclient_mock, setup_integrati
         "Family Google": True,
         "Holidays": False,
     }
+    # Every category on the frame, including Lunch, which has nothing planned.
+    assert resp["meal_slots"] == ["Breakfast", "Lunch", "Dinner"]
     events = {e["summary"]: e for e in resp["events"]}
     assert events["Dentist"]["assignee_ids"] == [p.ALEX]
     assert events["Dentist"]["calendar_id"] == "300"
     # No "Assigned to" footer: the card gets the people separately.
     assert events["Dentist"]["description"] == "Bring card"
     assert events["Soccer"]["all_day"] and "T" not in events["Soccer"]["start"]
+    # Soccer doesn't say whether it's editable, so it is.
+    assert events["Dentist"]["editable"] is True and events["Soccer"]["editable"] is True
     meals = [m for m in resp["meals"] if m["date"] == today.isoformat()]
     assert {(m["slot"], m["name"]) for m in meals} == {("Dinner", "Tacos"), ("Breakfast", "Cereal")}
     # Inside the polled window, so nothing new was requested.
@@ -143,6 +148,153 @@ async def test_create_event_rejects_bad_input(
     with pytest.raises(ServiceValidationError, match=message):
         await _call(hass, "create_event", {"summary": "X", **fields})
     assert not calls(aioclient_mock, "POST", "/calendar_events")
+
+
+# ── update_event ────────────────────────────────────────────────────────
+
+
+async def test_update_event_only_sends_what_changed(
+    hass: HomeAssistant, aioclient_mock, setup_integration
+) -> None:
+    aioclient_mock.put(f"{p.FRAME}/calendar_events/7001", json={})
+    refreshes = len(calls(aioclient_mock, "GET", "/calendar_events"))
+    await _call(hass, "update_event", {"event_id": "7001", "summary": "Orthodontist"}, response=False)
+    body = calls(aioclient_mock, "PUT", "/calendar_events/7001")[0][2]
+    assert body == {"summary": "Orthodontist", "timezone": hass.config.time_zone}
+    assert len(calls(aioclient_mock, "GET", "/calendar_events")) == refreshes + 1
+
+
+async def test_update_event_changes_and_clears_fields(
+    hass: HomeAssistant, aioclient_mock, setup_integration
+) -> None:
+    aioclient_mock.put(f"{p.FRAME}/calendar_events/7001", json={})
+    await _call(
+        hass,
+        "update_event",
+        {
+            "event_id": "7001",
+            "start_date_time": "2026-12-05 12:00:00",
+            "end_date_time": "2026-12-05 14:00:00",
+            "assignees": [],
+            "location": "",
+            "description": "",
+            "rrule": "FREQ=WEEKLY",
+        },
+        response=False,
+    )
+    body = calls(aioclient_mock, "PUT", "/calendar_events/7001")[0][2]
+    tz = dt_util.get_default_time_zone()
+    assert body == {
+        "starts_at": dt_util.parse_datetime("2026-12-05 12:00:00").replace(tzinfo=tz).isoformat(),
+        "ends_at": dt_util.parse_datetime("2026-12-05 14:00:00").replace(tzinfo=tz).isoformat(),
+        "all_day": False,
+        "category_ids": [],
+        "location": "",
+        "description": "",
+        "rrule": ["RRULE:FREQ=WEEKLY"],
+        "timezone": hass.config.time_zone,
+    }
+
+
+async def test_update_event_to_all_day_for_other_people(
+    hass: HomeAssistant, aioclient_mock, setup_integration
+) -> None:
+    aioclient_mock.put(f"{p.FRAME}/calendar_events/7001", json={})
+    await _call(
+        hass,
+        "update_event",
+        {
+            "event_id": "7001",
+            "start_date": "2026-12-05",
+            "end_date": "2026-12-06",
+            "assignees": ["sam", p.ALEX],
+        },
+        response=False,
+    )
+    body = calls(aioclient_mock, "PUT", "/calendar_events/7001")[0][2]
+    assert (body["starts_at"], body["ends_at"], body["all_day"]) == ("2026-12-05", "2026-12-06", True)
+    assert body["category_ids"] == [p.SAM, p.ALEX]
+
+
+@pytest.mark.parametrize(
+    ("event_id", "fields", "expected"),
+    [
+        ("7002-1767018600", {}, "one"),
+        ("7002-1767018600", {"apply_to": "future"}, "future"),
+        ("7002-1767018600", {"apply_to": "all", "rrule": ""}, "all"),
+        # Not loaded: the calendar card can show events outside the polled window.
+        ("8001-1790000000", {}, "one"),
+        ("8002", {}, None),
+    ],
+)
+async def test_update_event_scope(
+    hass: HomeAssistant,
+    aioclient_mock,
+    setup_integration,
+    event_id: str,
+    fields: dict,
+    expected: str | None,
+) -> None:
+    aioclient_mock.put(f"{p.FRAME}/calendar_events/{event_id}", json={})
+    await _call(hass, "update_event", {"event_id": event_id, "summary": "X", **fields}, response=False)
+    body = calls(aioclient_mock, "PUT", f"/calendar_events/{event_id}")[0][2]
+    assert body.get("apply_to") == expected
+    if "rrule" in fields:
+        assert body["rrule"] is None
+
+
+@pytest.mark.parametrize(
+    ("event_id", "fields", "message"),
+    [
+        ("7001", {}, "at least one thing"),
+        ("7001", {"start_date": "2026-12-05"}, "Give start_date_time"),
+        ("7001", {"start_date": "2026-12-05", "end_date": "2026-12-05"}, "end after"),
+        ("7001", {"assignees": ["Nobody"]}, "Valid: Alex, Sam"),
+        ("7002-1767018600", {"rrule": "FREQ=DAILY"}, "set apply_to"),
+    ],
+)
+async def test_update_event_rejects_bad_input(
+    hass: HomeAssistant, aioclient_mock, setup_integration, event_id: str, fields: dict, message: str
+) -> None:
+    with pytest.raises(ServiceValidationError, match=message):
+        await _call(hass, "update_event", {"event_id": event_id, **fields}, response=False)
+    assert not calls(aioclient_mock, "PUT", "/calendar_events")
+
+
+async def test_update_event_reports_skylight_errors(
+    hass: HomeAssistant, aioclient_mock, setup_integration
+) -> None:
+    aioclient_mock.put(f"{p.FRAME}/calendar_events/7001", status=422, json={"errors": ["no"]})
+    with pytest.raises(HomeAssistantError, match="couldn't update the event"):
+        await _call(hass, "update_event", {"event_id": "7001", "summary": "X"}, response=False)
+
+
+@pytest.mark.parametrize(
+    ("event_editable", "source_editable", "expected"),
+    [
+        (None, None, True),  # Skylight doesn't say
+        (True, True, True),
+        (False, True, False),
+        (None, False, False),
+        (True, False, False),
+    ],
+)
+def test_event_editable(event_editable: bool | None, source_editable: bool | None, expected: bool) -> None:
+    def attrs(editable: bool | None, **other) -> dict:
+        return other if editable is None else {**other, "editable": editable}
+
+    event = attrs(
+        event_editable,
+        starts_at="2026-12-05",
+        ends_at="2026-12-06",
+        all_day=True,
+        calendar_id="cal",
+    )
+    events = parse_events({"data": [{"id": "1", "attributes": event}]})
+    sources = parse_source_calendars(
+        {"data": [{"id": "300", "attributes": attrs(source_editable, source_id="cal")}]}
+    )
+    assert _event_dict(events[0], sources)["editable"] is expected
 
 
 # ── Sidekick status ─────────────────────────────────────────────────────

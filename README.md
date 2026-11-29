@@ -62,8 +62,8 @@ If Skylight changes its sign-in page and direct sign-in fails, setup shows a lin
 
 Entity IDs below assume a frame named **Family** and a family member named **Alex**. Look up yours under **Settings → Devices & services → Skylight → your frame**.
 
-1. **Add the Skylight cards** to a dashboard (edit dashboard → **Add card** → search "Skylight"):
-   - **Skylight calendar**: your family calendar, with filters for people and meals. Choose who new events are for from a dropdown.
+1. **Add the Skylight cards** to a dashboard. Edit the dashboard, select **Add card**, open the **By card** tab and search for "Skylight". You can also start from **By entity**: pick your Recipe Box or a Skylight calendar to see the cards that use it. Every card has a visual editor, so you don't need to write YAML:
+   - **Skylight calendar**: your family calendar, with filters for people and meals. Click an event to edit it, and choose who events are for from a dropdown.
    - **Skylight recipes**: each recipe on its own page. Search, edit and plan recipes, and add their ingredients to your grocery list.
    - **Skylight add recipe**: add a recipe from a link, a photo or a description with Sidekick, or write it yourself.
    - **Skylight meal plan**: a week grid of meals you can add to and clear.
@@ -84,7 +84,7 @@ The [example dashboard](#example-dashboard) puts all of this on one page.
 
 #### The Skylight calendar card
 
-Use this card to choose people when you add an event. It needs no settings:
+Use this card to add and edit events, including who they're for. It needs no settings. You can change these in the visual editor or in YAML:
 
 ```yaml
 type: custom:skylight-calendar-card
@@ -94,15 +94,20 @@ default_view: month             # or agenda
 days: 14                        # how many days the agenda shows (up to 60)
 people: [Alex]                  # who to show at first; default: everyone
 show_meals: true                # whether meals are shown at first
+meal_slots: [Dinner]            # which meal categories to show at first; default: all
 recipes_path: /family/recipes   # the dashboard view with your recipe card
 ```
 
 - **Add event** opens a form where **Who's it for?** lists your Skylight family members. Tick as many as you like, or none.
-- **Filters:** tap people to show only their events, and tap again to remove them. With nobody chosen, everyone's events are shown. **Unassigned** shows events that aren't for anyone in particular. **Meal plan** shows or hides meals, whoever you've chosen. If you have more than one connected calendar, you can also show just one.
-- Each browser remembers its filters. Changing `people` or `show_meals` resets them.
+- **To edit an event**, click it in month view. In agenda view, on a phone or with a keyboard, open the event from the list and choose **Edit**.
+  - You can change its title, people, dates and times, location and notes, or make it repeat. Changing the start date moves the end date too.
+  - For a repeating event, choose **This event only**, **This and future events** or **All events**. To change how often it repeats, use the Skylight app or `skylight.update_event`.
+  - Only what you change is sent to Skylight. Events from read-only calendars, such as holiday feeds, show their details instead.
+- **Filters:** tap people to show only their events, and tap again to remove them. With nobody chosen, everyone's events are shown. **Unassigned** shows events that aren't for anyone in particular. **Meal plan** shows or hides meals, whoever you've chosen. While meals are shown, **Meals** lists your frame's categories, such as Breakfast, Lunch and Dinner, including any you've added. Choose one or more, or none to see them all. If you have more than one connected calendar, you can also show just one.
+- Each browser remembers its filters. **Clear filters** clears the people, meal category and calendar filters. Changing `people`, `show_meals` or `meal_slots` resets the saved filters.
 - **Open recipe** appears on meals with a recipe when the recipe card is on the same view, or `recipes_path` is set.
-- To edit or delete events, use Home Assistant's Calendar page. To change who an existing event is for, use `skylight.set_event_assignees`.
-- The card refreshes every 5 minutes, and straight after you add an event. Add `config_entry_id` if you have several frames.
+- To delete events, use Home Assistant's Calendar page.
+- The card refreshes every 5 minutes, and straight after you add or edit an event. Add `config_entry_id` if you have several frames.
 
 #### Home Assistant's own calendar
 
@@ -130,7 +135,7 @@ Pick the calendar in the event dialog. Where the event goes depends on the calen
 
 **Assigning people.** Home Assistant's event editor has no "who is this for" field, and typing names in the description doesn't assign anyone. Use one of these instead:
 
-- **Add the event with the Skylight calendar card**, or the `skylight.create_event` action:
+- **Add or edit the event with the Skylight calendar card**, or add it with the `skylight.create_event` action:
 
   ```yaml
   action: skylight.create_event
@@ -151,6 +156,7 @@ Pick the calendar in the event dialog. Where the event goes depends on the calen
     event_id: "5355662012"   # the event's uid (from calendar.get_events)
     assignees: [Alex, Sam]   # names or ids; [] removes everyone
   ```
+- **Use the `skylight.update_event` action** to change other things too, such as the title or times. Fields you leave out stay the same. For repeating events it changes only that one unless you set `apply_to`, while `set_event_assignees` changes them all.
 
 Each event's description ends with a read-only line such as **— Assigned to: Alex, Sam**. Editing the event in Home Assistant keeps its assignees, and that line is never saved back to Skylight.
 
@@ -443,7 +449,7 @@ All are under `skylight.` in **Developer tools → Actions**, where each field i
 
 | Area | Actions |
 |---|---|
-| Calendar | `get_calendar`, `create_event`, `set_event_assignees` |
+| Calendar | `get_calendar`, `create_event`, `update_event`, `set_event_assignees` |
 | Recipes | `list_recipes`, `create_recipe`, `update_recipe`, `delete_recipe`, `add_recipe_to_grocery_list` |
 | Meals | `plan_meal` |
 | Sidekick (Plus) | `import_recipe_from_url`, `import_recipe_from_photo`, `generate_recipe`, `generate_meal_plan` |
@@ -480,7 +486,11 @@ Changes made in Home Assistant refresh straight away. Changes made on the frame 
 
 **There's no button to add an event on my calendar card.** Edit the card and turn on **Show add event** (`show_add_event: true`). It's off by default. The Calendar page in the sidebar always has the button.
 
-**The cards don't appear in the card picker.** Refresh the browser (Ctrl+F5), or clear the Companion app's frontend cache.
+**The cards don't appear in the card picker.** Look in the **By card** tab, or pick a Skylight calendar or your Recipe Box under **By entity**. If they're not there, see the next answer.
+
+**"Custom element doesn't exist", or a card is out of date after an update.** Your browser may still have the old page, because an open tab can reconnect after a restart without reloading. Restart Home Assistant fully, close every Home Assistant tab, open a new one and press Ctrl+F5. If that doesn't help, clear the site data for your Home Assistant address. In the Companion app, clear the frontend cache, then close and reopen the app.
+
+**The recipe card says an entity doesn't exist.** Edit the card and choose your Recipe Box. The entity IDs in this guide are examples, so yours may be different.
 
 **"Reauthentication required".** Skylight ended the session, for example after a password change or signing out everywhere. Open the notification and sign in again; nothing else changes.
 
@@ -488,11 +498,11 @@ Changes made in Home Assistant refresh straight away. Changes made on the frame 
 
 ## Known limits
 
-- Home Assistant's event editor can't show who an event is for. Use the Skylight calendar card, per-person calendars, `create_event` or `set_event_assignees`.
-- The Skylight calendar card adds and shows events, but can't edit or delete them.
+- Home Assistant's event editor can't show who an event is for. Use the Skylight calendar card, per-person calendars, `create_event`, `update_event` or `set_event_assignees`.
+- The Skylight calendar card can't delete events, move them to another calendar, or change how often a repeating event repeats.
 - Skylight stores ingredients as text, so the quality of ingredient lists depends on the recipe text.
 - Skylight only shares photos sent from the signed-in account.
-- A few requests are modelled on Skylight's web app and still being confirmed on real frames: whether the account has Plus, creating an event for several people, Sidekick job status values, renaming Task Box items, and creating rewards and lists. If one fails, the debug log shows exactly why. See [docs/TESTING.md](docs/TESTING.md).
+- A few requests are modelled on Skylight's web app and still being confirmed on real frames: whether the account has Plus, creating an event for several people, editing only part of an event, changing the times of a whole repeating event, Sidekick job status values, renaming Task Box items, and creating rewards and lists. If one fails, the debug log shows exactly why. See [docs/TESTING.md](docs/TESTING.md).
 
 ## Development
 
@@ -504,6 +514,6 @@ Versions follow [Semantic Versioning](https://semver.org/). [CHANGELOG.md](CHANG
 
 ## Credits and license
 
-MIT licensed; see [LICENSE](LICENSE). Some sign-in, upload and chore-id code is adapted from earlier MIT-licensed work; see [NOTICE](NOTICE). API research drew on the community projects [chrischall/skylight-mcp](https://github.com/chrischall/skylight-mcp), [joshuaswarren/pyskylight](https://github.com/joshuaswarren/pyskylight) and [TheEagleByte/skylight-api](https://github.com/TheEagleByte/skylight-api).
+MIT licensed; see [LICENSE](LICENSE). Some sign-in, upload and chore-id code is adapted from earlier MIT-licensed work; see [NOTICE](NOTICE). The Skylight name and logo belong to their owner, aren't covered by the MIT license, and are only used to identify the service. API research drew on the community projects [chrischall/skylight-mcp](https://github.com/chrischall/skylight-mcp), [joshuaswarren/pyskylight](https://github.com/joshuaswarren/pyskylight) and [TheEagleByte/skylight-api](https://github.com/TheEagleByte/skylight-api).
 
 Developed with the help of an AI coding assistant (Claude, by Anthropic). See the note at the top.

@@ -15,7 +15,16 @@ A Home Assistant custom integration for Skylight frames. The user guide is
   - Escape everything from Skylight with `esc()`, and pass colours through `safeColor()`.
   - In cards that draw with `_paint()`, give form fields an `id` so they keep their values
     when the card redraws. Add `data-live` to controls drawn from the card's own state.
+  - Add each new card setting to the card's form in `EDITORS`, with a label in `FIELDS`.
+    If it isn't off or empty by default, add it to `defaults` too. Opening the editor must
+    not change the YAML, and settings that aren't on the form must be kept. If Home
+    Assistant needs to load different data for it, add it to `DATA_SETTINGS`.
+  - Find Skylight entities with `findEntity()`, not by entity ID, because people rename them.
+  - Home Assistant makes a new preview for every edit, so previews must not send a request
+    to Skylight each time.
   - Try changes in `tests/frontend/cards.html`, at phone width and in dark mode too.
+    That page doesn't include the card picker or editor, so test changes to those in
+    Home Assistant itself.
 - Add tests for behaviour changes. Before opening a pull request, run the checks in
   `docs/TESTING.md` and `python scripts/check_version.py`.
 

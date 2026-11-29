@@ -14,7 +14,7 @@ Two parts:
 | `pytest` | Parsing; API request bodies, token refresh, ETag caching and S3 signing; password sign-in; config, reauth and options flows; setup and every entity; calendar create, update and delete (including recurrence scopes); meal plan; Recipe Box; chores; rewards; lists; every action; Sidekick polling; uploads; diagnostics redaction; migration from the old integration |
 | `ruff` | Lint and formatting |
 | `hassfest` | Home Assistant's validator for manifest, `services.yaml`, translations and config flow |
-| HACS action | HACS repository rules (needs the repository on GitHub) |
+| HACS action | HACS repository rules, including that `brand/icon.png` exists (needs the repository on GitHub) |
 | Generated-files check | `services.yaml` and `strings.json` match `scripts/gen_strings.py` |
 | `scripts/check_version.py` | `manifest.json`, `pyproject.toml` and the newest changelog entry have the same version |
 | `node --check` | The dashboard cards parse |
@@ -100,6 +100,11 @@ Open the Skylight device (Settings → Devices & services → Skylight → your 
 - [ ] **Sensors:** one "<slot> today" per meal slot **on your frame** (custom slot names included), each person's stars, and the diagnostic counts.
 - [ ] **Controls:** Recipe and Meal slot selects, the two recipe buttons, and the frame settings your frame supports.
 
+**Icon and logo:**
+
+- [ ] Settings → Devices & services shows the Skylight icon, in light and dark mode.
+- [ ] Settings → Marketplace shows the icon once Skylight is installed. If you added it from a link, a placeholder before that is expected.
+
 ### 3. Meals: the original bug ✅
 
 1. In the Skylight app, plan a dinner for today using a recipe.
@@ -125,7 +130,10 @@ Use the calendar panel (sidebar → Calendar) or a Calendar card.
 | 4.8 | On `HA Test 3`, delete **this and future events** from a later occurrence | Earlier weeks remain | 🟡 |
 | 4.9 | Create `HA Test 4` on a **Google/iCloud** calendar entity | Appears in Google/iCloud too | 🟡 |
 | 4.10 | `skylight.create_event` for `HA Test 5`, with two names in `assignees` | On the frame, for **both** people; the response has its `event_id` | 🟡 |
-| 4.11 | Delete all `HA Test` events | Removed from the frame | ✅ |
+| 4.11 | `skylight.update_event` with the `event_id` of `HA Test 5` and only a new `summary` | The title changes. Its time, people, location and notes **stay the same** | 🟡 |
+| 4.12 | `skylight.update_event` on one `HA Test 3` occurrence: change only its `summary` with `apply_to: all`. Then change its times with `apply_to: future`, and again with `apply_to: all` | Changing the title doesn't move any dates. Each time change moves only the weeks it should, and **no weeks go missing**. Note exactly which ones moved | 🟡 |
+| 4.13 | `skylight.update_event` on `HA Test 2` with `rrule: FREQ=WEEKLY`. Then, using the `uid` of its first occurrence, `rrule: ""` and `apply_to: all` | It repeats, then stops repeating | 🟡 |
+| 4.14 | Delete all `HA Test` events | Removed from the frame | ✅ |
 
 ### 5. Recipes
 
@@ -205,7 +213,18 @@ type: custom:skylight-add-recipe-card
 ```
 
 - [ ] **Calendar card, adding events:** **Who's it for?** lists everyone on the frame. Add `HA Test 6` for two people, and an all-day `HA Test 7` lasting two days. Both show the right days and people here and on the frame. Delete them afterwards from Home Assistant's Calendar page.
+- [ ] **Calendar card, editing events** 🟡**:** add a throwaway `HA Test 8` with people, a location and notes.
+  - In month view on a wide screen, click its name and change only the title. Everything else stays the same here and on the frame.
+  - Move it to another day: the end date moves too, and the card goes to the new day. Then change the people, remove the location, and make it all-day.
+  - On your phone, tap the day, open the event, then choose **Edit**. Do the same in agenda view and with a keyboard.
+  - Edit one occurrence of a weekly `HA Test 9` with **This event only**, then a later one with **This and future events**, and one with **All events**.
+  - Click a holiday: its details open, and there's no **Edit**. Your own Google or iCloud events have **Edit**, and changes to them show up in Google or iCloud too.
+  - Edit an event six months ahead. Delete the test events afterwards.
 - [ ] **Calendar card, filters:** try each person, **Unassigned**, **Meal plan** and a connected calendar. Reload the page: your filters are still set.
+- [ ] **Calendar card, meals:** try one meal category, then several. The list matches the categories on your frame, including any you've added. Turn off **Meal plan**: the categories are hidden. Reload the page: your choices are still set.
+- [ ] **Card picker:** under **By card**, all four cards have previews. Under **By entity**, the Recipe Box suggests the recipe and add recipe cards, the meal plan calendar suggests the meal plan card, and your other Skylight calendars suggest the calendar card.
+- [ ] **Visual editors:** open each card's editor. Opening it doesn't change its YAML. The calendar's lists show your family members and meal categories. Change each setting, save the card and reload the page.
+- [ ] **Visual editors, existing YAML:** edit an add recipe card that has `sidekick: false`. It shows **Never show**, and changing only the title keeps `sidekick: false`.
 - [ ] **Calendar card, dates:** go forward six months. Events there still load.
 - [ ] **Recipe pages:** open a recipe, use **‹** and **›**, then your phone's back button, which returns to the list. Reload on a recipe's page: the same recipe opens.
 - [ ] **Open recipe:** put the calendar card on a different view from the recipe card and set `recipes_path`. **Open recipe** on a meal goes to that recipe's page.

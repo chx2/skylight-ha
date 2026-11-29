@@ -4,3 +4,9 @@ Copyright (c) 2025 Sean. That license is reproduced in LICENSE.upstream.
 Adapted parts: the password sign-in (custom_components/skylight/auth.py),
 token refresh and S3 photo upload signing (api.py), and chore id parsing
 (chore_ids.py).
+
+The images in custom_components/skylight/brand are Skylight's icon and logo, from
+the press kit linked at https://myskylight.com/press/. They were only trimmed and
+resized. The Skylight name and logo are the property of their owner. They are used
+only to identify the service, are not covered by this project's MIT license, and do
+not imply any affiliation with or endorsement by Skylight.

@@ -292,6 +292,7 @@ allow_editing: true       # false only allows ticking and redeeming
 
 - `todo.family_alex_chores` holds each person's chores; `todo.family_up_for_grabs_chores` holds the ones anyone can claim.
 - **Tick** to complete a chore; the stars go to that person. Untick to undo.
+- **Delete** removes a chore. For a repeating chore, it removes only that day, and so does removing completed items. To delete more of a repeating chore, use the card or `skylight.delete_chore`.
 - **Add an item** to create a chore. Its due date, and time if you set one, become the chore's day and time.
 - Use `skylight.create_chore` for repeating chores, chores that renew after completion ("every 30 days after it's done"), stars, emoji, or several people at once.
 - `skylight.update_chore` can **move a chore to someone else**, or make it up for grabs. With `skylight.complete_chore`, set `assignee` for an up-for-grabs chore to say who did it.

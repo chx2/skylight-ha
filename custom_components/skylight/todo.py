@@ -17,6 +17,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.util import dt as dt_util
 
 from .chore_ids import split_chore_uid
+from .const import APPLY_TO_ONE
 from .data import SkylightConfigEntry, SkylightRuntime
 from .entity import SkylightEntity
 from .models import Chore, Reward
@@ -276,13 +277,25 @@ class _ChoreTodo(SkylightEntity, TodoListEntity):
                         completed_on=dt_util.now().date().isoformat(),
                         instance_date=inst_date,
                         instance_time=inst_time,
-                        category_id=self.member_id,
+                        # Skylight rejects this for a chore that's assigned to someone.
+                        category_id=self.member_id if chore and chore.up_for_grabs else None,
                     ),
                 )
 
     async def async_delete_todo_items(self, uids: list[str]) -> None:
-        for series in dict.fromkeys(split_chore_uid(u).series for u in uids):
-            await self._call("delete the chore", self.api.delete_chore(self.frame_id, series))
+        """Delete chores, but only the chosen days of repeating ones.
+
+        Never the whole series: Home Assistant can remove every completed item
+        at once. Deleting one day this way is UNVERIFIED on a real frame.
+        """
+        # Look them up first, because the list refreshes after each one.
+        scopes = {}
+        for uid in uids:
+            chore = self._chore(uid)
+            repeats = chore.recurring if chore else split_chore_uid(uid).instance_date is not None
+            scopes[uid] = APPLY_TO_ONE if repeats else None
+        for uid, apply_to in scopes.items():
+            await self._call("delete the chore", self.api.delete_chore(self.frame_id, uid, apply_to))
 
 
 class MemberChoresTodo(_ChoreTodo):

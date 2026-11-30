@@ -184,7 +184,7 @@ For 6.1 to 6.4, **write down the `status` value in the response**. If a job neve
 
 | # | Do this | Expect | Certainty |
 |---|---|---|---|
-| 7.1 | Tick a chore on a person's chores list, then untick it | Star balance goes up, then back down | ✅ |
+| 7.1 | Tick a chore on a person's chores list, then untick it | Star balance goes up, then back down. The stars go to that person | ✅ without `category_id` (other projects) |
 | 7.2 | Tick a **timed, repeating** chore | Completes today's occurrence only | ✅ |
 | 7.3 | Add `HA Test chore` with a due date and time to a person's list | On the frame at that time | ✅ |
 | 7.4 | `skylight.create_chore` with `assignees: [<two people>]`, `reward_points: 2`, `emoji: 🧪`, `rrule: FREQ=DAILY` | One daily chore each, with 2 stars and 🧪 | ✅ seen in other projects |
@@ -199,12 +199,13 @@ For 6.1 to 6.4, **write down the `status` value in the response**. If a job neve
 | 7.13 | `skylight.delete_chore` on a later one with `apply_to: one`, on one after that with `apply_to: future`, then on today's without `apply_to` | Each removes only what it should. The last removes the rest of that person's chores | 🟡 for `one` and `future`, ✅ for the whole series |
 | 7.14 | `skylight.update_chore` on a one-off chore with `up_for_grabs: true`, then `up_for_grabs: false` and `assignees` | It moves to up for grabs, then to that person | ✅ for the first, 🟡 for the second |
 | 7.15 | `skylight.complete_chore` on an assigned chore without `assignee`, then on an up-for-grabs chore with `assignee` | Both are done, and the stars go to the right people | ✅ seen in other projects |
+| 7.16 | On a person's chores to-do list, delete one day of a repeating `HA Test` chore. Then tick another day and remove completed items. **Other completed chores on that list are removed too**, so use a list where that's OK | Only those two days go. **The other days remain**, and the stars don't change | 🟡 |
 
 Other projects report three rules for chores, and Skylight's web app follows the first two:
 
 - Changing or deleting a chore uses its whole id (`801-2026-11-27-1400`), but completing one uses only the series id (`801`).
 - `apply_to` is required to delete a repeating chore, and rejected for a chore that doesn't repeat.
-- `category_id` is required to complete an up-for-grabs chore, and rejected (422) for an assigned one. The to-do lists in 7.1 still send it for assigned chores, so if 7.1 fails, report it.
+- `category_id` is required to complete an up-for-grabs chore, and rejected (422) for an assigned one. The to-do lists, actions and card all follow this, except that ticking a chore on the **Up-for-grabs chores** list can't say who did it. Use the card or `skylight.complete_chore` for those.
 
 ### 8. Frame and photos ✅
 

@@ -42,13 +42,20 @@ All notable changes to this integration are listed here. The format follows
 - `skylight.delete_chore` works for repeating chores. `delete_chore` and `update_chore` now
   tell Skylight which occurrence you mean when you set `apply_to`. It's left out for chores
   that don't repeat, because Skylight rejects it.
+- **Chores to-do lists:**
+  - Ticking a chore that's assigned to someone no longer sends who did it. Other projects
+    report that Skylight rejects that. It's still sent for up-for-grabs chores on a
+    person's list.
+  - Deleting a repeating chore now removes only that day. Before, the request left out
+    something Skylight requires. Removing completed items never deletes a whole series.
 - Changes to recipes, chores and rewards made with the cards or actions show up straight
   away, even in quick succession.
 
 ### Not yet confirmed on a real frame
 
 - Deleting **This event only** or **This and future events**.
-- Changing or deleting only some of a repeating chore, and assigning an up-for-grabs chore
+- Changing or deleting only some of a repeating chore, including from the to-do lists,
+  and assigning an up-for-grabs chore
   to someone.
 - Changing, redeeming and deleting rewards.
 

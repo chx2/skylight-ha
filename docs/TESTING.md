@@ -54,6 +54,7 @@ Then go to `http://localhost:8765/tests/frontend/cards.html`.
 - Add `?sidekick=no` or `?sidekick=unknown` to see the add recipe card without Plus, or when Skylight doesn't say.
 - Add `?skylight_recipe=501` to open a recipe's page directly.
 - To make the next action fail, run `failNext = "Some error"` in the browser console. Check that forms keep what you typed.
+- The calendar and meal plan cards share their meals, so a change on one should show on the other.
 - Check phone width and dark mode too. The page follows your browser's dark mode setting.
 
 ---
@@ -148,7 +149,12 @@ Use the calendar panel (sidebar → Calendar) or a Calendar card.
 | 5.7 | `skylight.plan_meal` with tomorrow's date, `meal_slot: Lunch`, `recipe: HA Test Soup` | Lunch tomorrow on the frame and the Meal plan calendar | ✅ |
 | 5.8 | On the **Meal plan** calendar, create an event `Dinner: HA Test Soup` for tomorrow | Planned in Dinner and linked to the recipe | ✅ |
 | 5.9 | Delete the planned meals from the Meal plan calendar | Gone from the frame | 🟡 |
-| 5.10 | Remove `HA Test Soup` from the Recipe Box | Deleted in the app | ✅ |
+| 5.10 | Plan `HA Test Meal` for tomorrow's Lunch, with a note and a person. Find its `id` with `skylight.get_calendar`, then run `skylight.update_meal` with that `meal_id` and only a new `name` | The name changes. Its date, category, note and person **stay the same** | 🟡 |
+| 5.11 | On the same meal: set `recipe: HA Test Soup`, then change it back with `name: HA Test Meal` | It links to the recipe, then unlinks and shows the name | 🟡 |
+| 5.12 | On the same meal: change `meal_slot`, then `date`, then `note: ""`. Get its `id` again after changing the date | Each change shows on the frame and the Meal plan calendar | 🟡 |
+| 5.13 | `skylight.plan_meal` for `HA Test Weekly` with `rrule: FREQ=WEEKLY`. Use `skylight.update_meal` to rename one, then a later one with `apply_to: future`, then one with `apply_to: all` | Only the right weeks are renamed, and **no weeks go missing** | 🟡 |
+| 5.14 | Move one `HA Test Weekly` meal to another day with `date`. Then try it on another with `apply_to: all` | Only the first one moves. The second gives an error, and nothing changes | 🟡 for the move |
+| 5.15 | Delete the `HA Test` meals, and remove `HA Test Soup` from the Recipe Box | Gone from the app | 🟡 for meals, ✅ for the recipe |
 
 ### 6. Sidekick (Skylight Plus)
 
@@ -220,6 +226,14 @@ type: custom:skylight-add-recipe-card
   - Edit one occurrence of a weekly `HA Test 9` with **This event only**, then a later one with **This and future events**, and one with **All events**.
   - Click a holiday: its details open, and there's no **Edit**. Your own Google or iCloud events have **Edit**, and changes to them show up in Google or iCloud too.
   - Edit an event six months ahead. Delete the test events afterwards.
+- [ ] **Calendar card, editing meals** 🟡**:** put the calendar and meal plan cards on the same view, and plan a throwaway `HA Test Meal` for later this week.
+  - In month view on a wide screen, click its name. Change the name, category, date and note, one at a time. Each change shows on the frame, and the meal plan card updates **without reloading the page**.
+  - Change the name to one of your recipes, choosing it from the suggestions. **Open recipe** appears on the meal.
+  - On your phone, tap the day, open the meal, then choose **Edit**. Do the same in agenda view and with a keyboard.
+  - Edit a repeating meal with each of the three choices. The date can only be changed with **This meal only**.
+  - Edit a meal two months ahead. Delete the test meals afterwards.
+- [ ] **Calendar and meal plan cards:** add and remove a meal on the meal plan card, and plan one from a recipe's page. The calendar card updates each time. Put the cards on different views and try again.
+- [ ] **Calendar card, filters on a phone:** tap **Filters** and choose a person, a meal category and a calendar. The filters stay open while you choose. Tap **Filters** again: they close, and the button shows your choices. **Clear** clears them.
 - [ ] **Calendar card, filters:** try each person, **Unassigned**, **Meal plan** and a connected calendar. Reload the page: your filters are still set.
 - [ ] **Calendar card, meals:** try one meal category, then several. The list matches the categories on your frame, including any you've added. Turn off **Meal plan**: the categories are hidden. Reload the page: your choices are still set.
 - [ ] **Card picker:** under **By card**, all four cards have previews. Under **By entity**, the Recipe Box suggests the recipe and add recipe cards, the meal plan calendar suggests the meal plan card, and your other Skylight calendars suggest the calendar card.

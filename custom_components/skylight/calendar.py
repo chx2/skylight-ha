@@ -371,6 +371,18 @@ def match_recipe(name: str, recipes: dict[str, Recipe]) -> Recipe | None:
     return next((r for r in recipes.values() if r.summary.strip().casefold() == key), None)
 
 
+def split_meal_id(meal_id: str) -> tuple[str, str]:
+    """``"<sitting id>_<YYYY-MM-DD>"`` -> sitting id and day."""
+    sitting_id, _, day = meal_id.partition("_")
+    try:
+        day = date.fromisoformat(day).isoformat()
+    except ValueError:
+        day = ""
+    if not sitting_id or not day:
+        raise ServiceValidationError(f"Not a planned meal's id: {meal_id}")
+    return sitting_id, day
+
+
 class MealPlanCalendar(SkylightEntity, CalendarEntity):
     """Planned meals. Create = plan a meal; summary 'Dinner: Tacos' picks the slot.
 
@@ -463,13 +475,6 @@ class MealPlanCalendar(SkylightEntity, CalendarEntity):
             body["rrule"] = fields.get("rrule") or None
         return body
 
-    @staticmethod
-    def _split_uid(uid: str) -> tuple[str, str]:
-        sitting_id, _, day = uid.partition("_")
-        if not sitting_id or not day:
-            raise ServiceValidationError(f"Not a meal-plan event id: {uid}")
-        return sitting_id, day
-
     def _sitting(self, sitting_id: str) -> MealSitting | None:
         data = self._data
         return next((s for s in (data.sittings if data else []) if s.id == sitting_id), None)
@@ -498,7 +503,7 @@ class MealPlanCalendar(SkylightEntity, CalendarEntity):
         recurrence_id: str | None = None,
         recurrence_range: str | None = None,
     ) -> None:
-        sitting_id, day = self._split_uid(uid)
+        sitting_id, day = split_meal_id(uid)
         sitting = self._sitting(sitting_id)
         body = self._body(event)
         await self._call(
@@ -518,7 +523,7 @@ class MealPlanCalendar(SkylightEntity, CalendarEntity):
         recurrence_id: str | None = None,
         recurrence_range: str | None = None,
     ) -> None:
-        sitting_id, day = self._split_uid(uid)
+        sitting_id, day = split_meal_id(uid)
         sitting = self._sitting(sitting_id)
         await self._call(
             "remove the meal",

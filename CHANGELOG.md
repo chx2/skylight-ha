@@ -4,6 +4,40 @@ All notable changes to this integration are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-11-30
+
+### Added
+
+- **Edit meals on the calendar card.** In month view on a wide card, click a meal to edit
+  it. In agenda view, on a phone or with a keyboard, open the meal from the list and choose
+  **Edit**:
+  - Change the recipe or meal name, category, date or note. If the name matches a recipe in
+    your Recipe Box, the meal is linked to it.
+  - For repeating meals, choose **This meal only**, **This and future meals** or **All of
+    these meals**. You can only move one meal at a time to another day.
+  - Only what you change is sent to Skylight. This request hasn't been confirmed on a
+    real frame yet; steps for checking it are in `docs/TESTING.md`, sections 5 and 9.
+- `skylight.update_meal`: change a planned meal. Fields left out stay the same.
+- `skylight.get_calendar` also returns whether each meal is `recurring`.
+
+### Changed
+
+- **Calendar filters take up less space on phones.** On narrow cards, they fold into one
+  **Filters** button that shows what's chosen. Tap it for larger buttons grouped into
+  people, meals and calendar. **Clear** stays beside it. Wide cards still show every filter,
+  and meal categories are now next to **Meal plan**.
+- In month view on wide cards, clicking a meal's name now edits it instead of showing its
+  details. **Open recipe** is in the form and in the list below the calendar.
+
+### Fixed
+
+- **The calendar and meal plan cards stay in step.** Changing a meal on the calendar, meal
+  plan or recipe card updates the others in the same browser straight away. The meal plan
+  card also checks for changes every 5 minutes, and when you return to its view.
+- Meals planned in quick succession show up straight away.
+- The meal plan card keeps what you've typed when it refreshes or adding a meal fails. Its
+  loading errors clear once it loads again.
+
 ## [0.2.0] - 2026-11-28
 
 ### Added
@@ -125,6 +159,7 @@ commits carried the placeholder version 4.0.0, which was never tagged or release
 - Frame controls, photo uploads and the latest photo.
 - The Skylight recipes and Skylight meal plan dashboard cards.
 
+[0.3.0]: https://github.com/chx2/skylight-ha/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/chx2/skylight-ha/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/chx2/skylight-ha/compare/v0.0.1...v0.1.0
 [0.0.1]: https://github.com/chx2/skylight-ha/tree/v0.0.1

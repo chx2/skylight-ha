@@ -43,10 +43,13 @@ from .const import (
 )
 from .data import SkylightRuntime
 from .models import (
+    Chore,
     Event,
     MealSitting,
     MealSlot,
+    Member,
     Recipe,
+    Reward,
     SourceCalendar,
     build_recipe_description,
     event_in_calendar,
@@ -337,6 +340,14 @@ async def _create_event(hass: HomeAssistant, call: ServiceCall) -> ServiceRespon
     return {"event_id": str(created["id"]) if isinstance(created, dict) and created.get("id") else None}
 
 
+def _event_repeats(rt: SkylightRuntime, event_id: str) -> bool:
+    # The calendar card can show events outside the polled window, so the event
+    # might not be loaded. Its id still says whether it's a repeating event.
+    data = rt.calendar.data
+    event = next((e for e in (data.events if data else []) if e.id == event_id), None)
+    return event.recurring if event else is_occurrence_id(event_id)
+
+
 async def _update_event(hass: HomeAssistant, call: ServiceCall) -> None:
     """Change the given fields of an event and leave the rest alone.
 
@@ -354,16 +365,22 @@ async def _update_event(hass: HomeAssistant, call: ServiceCall) -> None:
         body["category_ids"] = _members(rt, d["assignees"])
     if not body:
         raise ServiceValidationError("Give at least one thing to change")
-    # The calendar card can show events outside the polled window, so the event
-    # might not be loaded. Its id still says whether it's a repeating event.
-    data = rt.calendar.data
-    event = next((e for e in (data.events if data else []) if e.id == event_id), None)
-    recurring = event.recurring if event else is_occurrence_id(event_id)
-    apply_to = d.get("apply_to") or (APPLY_TO_ONE if recurring else None)
+    apply_to = d.get("apply_to") or (APPLY_TO_ONE if _event_repeats(rt, event_id) else None)
     if "rrule" in d and apply_to == APPLY_TO_ONE:
         raise ServiceValidationError("To change how an event repeats, set apply_to to future or all")
     body["timezone"] = hass.config.time_zone
     await _guard("update the event", rt.api.update_calendar_event(rt.frame_id, event_id, body, apply_to))
+    # Not async_request_refresh: its cooldown could let the card reload old data.
+    await rt.calendar.async_refresh()
+
+
+async def _delete_event(hass: HomeAssistant, call: ServiceCall) -> None:
+    """Delete an event. ``delete_calendar_event`` says what's unverified."""
+    rt = _entry_runtime(hass, call)
+    event_id = call.data["event_id"]
+    # Unless told otherwise, delete as little as possible.
+    apply_to = call.data.get("apply_to", APPLY_TO_ONE) if _event_repeats(rt, event_id) else None
+    await _guard("delete the event", rt.api.delete_calendar_event(rt.frame_id, event_id, apply_to))
     # Not async_request_refresh: its cooldown could let the card reload old data.
     await rt.calendar.async_refresh()
 
@@ -424,7 +441,8 @@ async def _create_recipe(hass: HomeAssistant, call: ServiceCall) -> ServiceRespo
             rt.frame_id, call.data["name"], _description_from(call) or "", slot.id if slot else None
         ),
     )
-    await rt.meals.async_request_refresh()
+    # Not async_request_refresh: its cooldown could let the card reload old data.
+    await rt.meals.async_refresh()
     return {"recipe_id": str((resp.get("data") or {}).get("id") or "")}
 
 
@@ -439,7 +457,8 @@ async def _update_recipe(hass: HomeAssistant, call: ServiceCall) -> None:
         "meal_category_id": slot.id if slot else recipe.category_id,
     }
     await _guard("update the recipe", rt.api.update_recipe(rt.frame_id, recipe.id, body))
-    await rt.meals.async_request_refresh()
+    # Not async_request_refresh: its cooldown could let the card reload old data.
+    await rt.meals.async_refresh()
 
 
 async def _delete_recipe(hass: HomeAssistant, call: ServiceCall) -> None:
@@ -449,7 +468,8 @@ async def _delete_recipe(hass: HomeAssistant, call: ServiceCall) -> None:
         "delete the recipe",
         rt.api.delete_recipe(rt.frame_id, recipe.id, call.data.get("include_planned_meals", False)),
     )
-    await rt.meals.async_request_refresh()
+    # Not async_request_refresh: its cooldown could let the card reload old data.
+    await rt.meals.async_refresh()
 
 
 def _list_id_for(hass: HomeAssistant, rt: SkylightRuntime, entity_id: str) -> str:
@@ -674,6 +694,69 @@ async def _generate_meal_plan(hass: HomeAssistant, call: ServiceCall) -> Service
     )
 
 
+async def _get_chores(hass: HomeAssistant, call: ServiceCall) -> ServiceResponse:
+    """Return what's already loaded, without sending a request to Skylight."""
+    rt = _entry_runtime(hass, call)
+    data = rt.family.data
+    points = (data.points if data else None) or {}
+
+    def member_dict(m: Member) -> dict[str, Any]:
+        stars = points.get(m.id)
+        return {
+            "id": m.id,
+            "name": m.name,
+            "color": m.color,
+            "stars": stars.current if stars else None,
+            "lifetime_stars": stars.lifetime if stars else None,
+        }
+
+    def chore_dict(c: Chore) -> dict[str, Any]:
+        return {
+            "id": c.id,
+            "summary": c.summary,
+            "description": c.description,
+            "emoji": c.emoji,
+            "stars": c.reward_points,
+            "complete": c.complete,
+            "date": c.start,
+            "time": c.start_time[:5] if c.start_time else None,
+            "assignee_id": c.assignee_id,
+            "up_for_grabs": c.up_for_grabs,
+            "routine": c.routine,
+            "recurring": c.recurring,
+        }
+
+    def reward_dict(r: Reward) -> dict[str, Any]:
+        return {
+            "id": r.id,
+            "name": r.name,
+            "description": r.description,
+            "emoji": r.emoji,
+            "points": r.points,
+            "member_id": r.member_id,
+            "repeatable": r.respawn,
+            "redeemed_at": r.redeemed_at,
+        }
+
+    # None, rather than an empty list, means they're turned off or didn't load.
+    chores, rewards = (data.chores, data.rewards) if data else (None, None)
+    return {
+        "members": [member_dict(m) for m in (data.members if data else [])],
+        "chores": None if chores is None else [chore_dict(c) for c in chores],
+        "rewards": None if rewards is None else [reward_dict(r) for r in rewards],
+    }
+
+
+def _chore_repeats(rt: SkylightRuntime, chore_id: str) -> bool | None:
+    """None if there's no telling: it isn't loaded, and its id has no date."""
+    uid = split_chore_uid(chore_id)
+    chores = (rt.family.data.chores if rt.family.data else None) or []
+    chore = next((c for c in chores if split_chore_uid(c.id).series == uid.series), None)
+    if chore:
+        return chore.recurring
+    return True if uid.instance_date else None
+
+
 async def _create_chore(hass: HomeAssistant, call: ServiceCall) -> None:
     rt = _entry_runtime(hass, call)
     d = call.data
@@ -683,7 +766,7 @@ async def _create_chore(hass: HomeAssistant, call: ServiceCall) -> None:
         raise ServiceValidationError("Give assignees, or set up_for_grabs")
     if bool(d.get("renewal_interval")) != bool(d.get("renewal_unit")):
         raise ServiceValidationError("renewal_interval and renewal_unit go together")
-    resp = await _guard(
+    await _guard(
         "create the chore",
         rt.api.create_chores(
             rt.frame_id,
@@ -698,43 +781,51 @@ async def _create_chore(hass: HomeAssistant, call: ServiceCall) -> None:
             recurring_until=d["until"].isoformat() if d.get("until") else None,
             renewal_interval=d.get("renewal_interval"),
             renewal_unit=d.get("renewal_unit"),
+            reward_points=d.get("reward_points"),
+            emoji=d.get("emoji"),
         ),
     )
-    extras = {k: d[k] for k in ("reward_points", "emoji") if k in d}
-    if extras:
-        body = {"reward_points": extras.get("reward_points"), "emoji_icon": extras.get("emoji")}
-        body = {k: v for k, v in body.items() if v is not None}
-        for chore in (resp or {}).get("data") or []:
-            if chore.get("id"):
-                await _guard("set the chore reward", rt.api.update_chore(rt.frame_id, str(chore["id"]), body))
-    await rt.family.async_request_refresh()
+    # Not async_request_refresh: its cooldown could let the card reload old data.
+    # The same goes for the other chore and reward actions.
+    await rt.family.async_refresh()
 
 
 async def _update_chore(hass: HomeAssistant, call: ServiceCall) -> None:
+    """Change the given fields of a chore and leave the rest alone.
+
+    Unverified: changing only some of a repeating chore, and assigning a chore
+    that was up for grabs.
+    """
     rt = _entry_runtime(hass, call)
     d = call.data
-    series = split_chore_uid(d["chore_id"]).series
-    body: dict[str, Any] = {}
-    for src, dst in (
-        ("summary", "summary"),
-        ("description", "description"),
-        ("reward_points", "reward_points"),
-        ("emoji", "emoji_icon"),
-    ):
-        if src in d:
-            body[dst] = d[src]
+    body: dict[str, Any] = {k: d[k] for k in ("summary", "description", "reward_points") if k in d}
+    if "emoji" in d:
+        body["emoji_icon"] = d["emoji"] or None
     if "start" in d:
         body["start"] = d["start"].isoformat()
     if "start_time" in d:
         body["start_time"] = d["start_time"].strftime("%H:%M") if d["start_time"] else None
     ids = _members(rt, d["assignees"]) if "assignees" in d else None
+    if "up_for_grabs" in d:
+        body["up_for_grabs"] = d["up_for_grabs"]
+        if d["up_for_grabs"]:
+            if ids:
+                raise ServiceValidationError("Give assignees or turn on up_for_grabs, not both")
+            # Skylight ignores up_for_grabs unless the assignee is cleared too.
+            body["category_id"] = None
+            ids = None
+        elif not ids:
+            raise ServiceValidationError("Give assignees to turn off up_for_grabs")
     if not body and ids is None:
         raise ServiceValidationError("Nothing to change")
+    apply_to = d.get("apply_to") if _chore_repeats(rt, d["chore_id"]) is not False else None
+    # Without apply_to, the series id changes the whole series.
+    chore_id = d["chore_id"] if apply_to else split_chore_uid(d["chore_id"]).series
     await _guard(
         "update the chore",
-        rt.api.update_chore(rt.frame_id, series, body, apply_to=d.get("apply_to"), category_ids=ids),
+        rt.api.update_chore(rt.frame_id, chore_id, body, apply_to=apply_to, category_ids=ids),
     )
-    await rt.family.async_request_refresh()
+    await rt.family.async_refresh()
 
 
 async def _complete_chore(hass: HomeAssistant, call: ServiceCall) -> None:
@@ -753,18 +844,19 @@ async def _complete_chore(hass: HomeAssistant, call: ServiceCall) -> None:
             category_id=credit,
         ),
     )
-    await rt.family.async_request_refresh()
+    await rt.family.async_refresh()
 
 
 async def _delete_chore(hass: HomeAssistant, call: ServiceCall) -> None:
+    """Delete a chore. Deleting only some of a repeating one is unverified."""
     rt = _entry_runtime(hass, call)
-    await _guard(
-        "delete the chore",
-        rt.api.delete_chore(
-            rt.frame_id, split_chore_uid(call.data["chore_id"]).series, call.data.get("apply_to")
-        ),
-    )
-    await rt.family.async_request_refresh()
+    chore_id = call.data["chore_id"]
+    apply_to = call.data.get("apply_to")
+    repeats = _chore_repeats(rt, chore_id)
+    if repeats is not None:
+        apply_to = (apply_to or APPLY_TO_ALL) if repeats else None
+    await _guard("delete the chore", rt.api.delete_chore(rt.frame_id, chore_id, apply_to))
+    await rt.family.async_refresh()
 
 
 async def _create_list(hass: HomeAssistant, call: ServiceCall) -> None:
@@ -804,7 +896,46 @@ async def _create_reward(hass: HomeAssistant, call: ServiceCall) -> None:
             },
         ),
     )
-    await rt.family.async_request_refresh()
+    await rt.family.async_refresh()
+
+
+async def _update_reward(hass: HomeAssistant, call: ServiceCall) -> None:
+    """Change the given fields of a reward and leave the rest alone.
+
+    Unverified: the request follows Skylight's web app and hasn't been seen
+    working live. That includes Skylight keeping the fields left out.
+    """
+    rt = _entry_runtime(hass, call)
+    d = call.data
+    body: dict[str, Any] = {k: d[k] for k in ("name", "description") if k in d}
+    if "points" in d:
+        body["point_value"] = d["points"]
+    if "repeatable" in d:
+        body["respawn_on_redemption"] = d["repeatable"]
+    if "emoji" in d:
+        body["emoji_icon"] = d["emoji"] or None
+    if not body:
+        raise ServiceValidationError("Give at least one thing to change")
+    await _guard("update the reward", rt.api.update_reward(rt.frame_id, d["reward_id"], body))
+    await rt.family.async_refresh()
+
+
+async def _redeem_reward(hass: HomeAssistant, call: ServiceCall) -> None:
+    """Spend stars on a reward, or undo it. Unverified on a real frame."""
+    rt = _entry_runtime(hass, call)
+    reward_id = call.data["reward_id"]
+    if call.data["undo"]:
+        await _guard("undo redeeming the reward", rt.api.unredeem_reward(rt.frame_id, reward_id))
+    else:
+        await _guard("redeem the reward", rt.api.redeem_reward(rt.frame_id, reward_id))
+    await rt.family.async_refresh()
+
+
+async def _delete_reward(hass: HomeAssistant, call: ServiceCall) -> None:
+    """Delete a reward. Unverified on a real frame."""
+    rt = _entry_runtime(hass, call)
+    await _guard("delete the reward", rt.api.delete_reward(rt.frame_id, call.data["reward_id"]))
+    await rt.family.async_refresh()
 
 
 async def _upload_media(hass: HomeAssistant, call: ServiceCall) -> None:
@@ -867,6 +998,11 @@ SERVICES: dict[str, tuple[vol.Schema, Callable, SupportsResponse]] = {
             }
         ),
         _update_event,
+        SupportsResponse.NONE,
+    ),
+    "delete_event": (
+        vol.Schema({**BASE, vol.Required("event_id"): cv.string, vol.Optional("apply_to"): APPLY_TO}),
+        _delete_event,
         SupportsResponse.NONE,
     ),
     "set_event_assignees": (
@@ -1013,6 +1149,7 @@ SERVICES: dict[str, tuple[vol.Schema, Callable, SupportsResponse]] = {
         _generate_meal_plan,
         SupportsResponse.OPTIONAL,
     ),
+    "get_chores": (vol.Schema(BASE), _get_chores, SupportsResponse.ONLY),
     "create_chore": (
         vol.Schema(
             {
@@ -1045,6 +1182,7 @@ SERVICES: dict[str, tuple[vol.Schema, Callable, SupportsResponse]] = {
                 vol.Optional("start"): cv.date,
                 vol.Optional("start_time"): vol.Any(None, cv.time),
                 vol.Optional("assignees"): STR_LIST,
+                vol.Optional("up_for_grabs"): cv.boolean,
                 vol.Optional("reward_points"): vol.All(vol.Coerce(int), vol.Range(0, 1000)),
                 vol.Optional("emoji"): cv.string,
                 vol.Optional("apply_to"): APPLY_TO,
@@ -1101,6 +1239,33 @@ SERVICES: dict[str, tuple[vol.Schema, Callable, SupportsResponse]] = {
             }
         ),
         _create_reward,
+        SupportsResponse.NONE,
+    ),
+    "update_reward": (
+        vol.Schema(
+            {
+                **BASE,
+                vol.Required("reward_id"): cv.string,
+                vol.Optional("name"): vol.All(cv.string, vol.Length(min=1)),
+                vol.Optional("points"): vol.All(vol.Coerce(int), vol.Range(1, 10000)),
+                vol.Optional("description"): cv.string,
+                vol.Optional("emoji"): cv.string,
+                vol.Optional("repeatable"): cv.boolean,
+            }
+        ),
+        _update_reward,
+        SupportsResponse.NONE,
+    ),
+    "redeem_reward": (
+        vol.Schema(
+            {**BASE, vol.Required("reward_id"): cv.string, vol.Optional("undo", default=False): cv.boolean}
+        ),
+        _redeem_reward,
+        SupportsResponse.NONE,
+    ),
+    "delete_reward": (
+        vol.Schema({**BASE, vol.Required("reward_id"): cv.string}),
+        _delete_reward,
         SupportsResponse.NONE,
     ),
     "upload_media": (

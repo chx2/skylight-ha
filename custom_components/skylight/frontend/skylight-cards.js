@@ -4,6 +4,8 @@
  *   type: custom:skylight-recipe-card
  *   entity: todo.<frame>_recipe_box        # required
  *   meal_slot_entity: select.<frame>_meal_slot  # optional, for "Plan"
+ *   page_size: 10                          # recipes on each page
+ *   meal_slots: [Dinner]                   # which meal types to show at first (default: all)
  *
  *   type: custom:skylight-meal-plan-card
  *   entity: calendar.<frame>_meal_plan     # required
@@ -22,6 +24,15 @@
  *   type: custom:skylight-add-recipe-card  # everything below is optional
  *   sidekick: true                         # or false; default: ask Skylight
  *   recipes_path: /lovelace/recipes
+ *
+ *   type: custom:skylight-chores-card      # everything below is optional
+ *   show: both                             # or chores, or rewards
+ *   default_view: chores                   # or rewards
+ *   people: [Alex]                         # whose to show (default: everyone)
+ *   days: 1                                # how many days of chores, up to 8
+ *   show_up_for_grabs: true
+ *   show_completed: true
+ *   allow_editing: true                    # false only allows ticking and redeeming
  *
  * All of them accept title, and config_entry_id when several frames are set up.
  */
@@ -167,6 +178,8 @@ const BASE_CSS = `
   button.flat { background: transparent; color: var(--primary-color); border: 1px solid var(--divider-color); }
   button.danger { background: var(--error-color, #db4437); }
   button:disabled { opacity: .5; cursor: default; }
+  .chip { display:inline-flex; align-items:center; gap:6px; background:transparent; color:var(--primary-text-color); border:1px solid var(--divider-color); }
+  .chip[aria-pressed="true"] { background:var(--secondary-background-color); border-color:var(--primary-color); font-weight:500; }
   .muted { color: var(--secondary-text-color); font-size: .9em; }
   .error { color: var(--error-color, #db4437); margin: 8px 0; }
   .ok { color: var(--success-color, #43a047); margin: 8px 0; }
@@ -217,9 +230,14 @@ class SkylightBase extends HTMLElement {
   // Replace the card's HTML. While _formKey() stays the same, whatever was typed,
   // ticked or opened is put back, so a refresh or an error doesn't lose it.
   // Controls marked data-live are drawn from the card's own state instead.
+  // Returns false if there's nothing new to draw. Listeners are still there then,
+  // so don't add them again. Redrawing a field someone is typing in closes the
+  // keyboard on phones, even when the field is focused again.
   _paint(html) {
     const root = this.shadowRoot;
     const key = this._formKey();
+    if (key === this._paintedKey && html === this._paintedHtml) return false;
+    this._paintedHtml = html;
     const kept = [];
     let focused = null;
     if (key === this._paintedKey) {
@@ -244,6 +262,7 @@ class SkylightBase extends HTMLElement {
       // Date, number and URL-like inputs report null and reject a selection.
       if (typeof focused.start === "number") target.setSelectionRange(focused.start, focused.end);
     }
+    return true;
   }
   _message() {
     if (!this._msg) return "";
@@ -252,6 +271,31 @@ class SkylightBase extends HTMLElement {
   _slots() {
     const ent = this._config.meal_slot_entity && this._hass?.states[this._config.meal_slot_entity];
     return ent?.attributes?.options || [];
+  }
+  get _lang() {
+    return this._hass?.locale?.language || undefined;
+  }
+  _today() {
+    // Skylight times are shown in Home Assistant's time zone, so "today" is too.
+    try {
+      return new Intl.DateTimeFormat("en-CA", { timeZone: this._hass?.config?.time_zone }).format(new Date());
+    } catch (err) {
+      return localDate(new Date());
+    }
+  }
+  _label(day, options) {
+    return new Date(`${day}T00:00:00Z`).toLocaleDateString(this._lang, { timeZone: "UTC", ...options });
+  }
+  _time(iso) {
+    const format = this._hass?.locale?.time_format;
+    const hour12 = format === "12" ? true : format === "24" ? false : undefined;
+    // The wall-clock part is already in Home Assistant's time zone.
+    return new Date(`${iso.slice(0, 16)}:00Z`).toLocaleTimeString(this._lang, {
+      timeZone: "UTC",
+      hour: "numeric",
+      minute: "2-digit",
+      hour12,
+    });
   }
   getCardSize() {
     return 6;
@@ -264,7 +308,13 @@ class SkylightRecipeCard extends SkylightBase {
   constructor() {
     super();
     this._items = [];
+    this._types = null; // each recipe's meal type by id, or null when they can't be loaded
+    this._slotNames = [];
     this._query = "";
+    this._chosen = null; // the chosen meal types; none means all, null means not set up yet
+    this._page = 0;
+    this._pageSize = null; // chosen on the card, instead of page_size
+    this._request = 0;
     this._selected = null;
     this._mode = "list"; // list | view | edit | new | import
     this._stamp = null;
@@ -293,6 +343,7 @@ class SkylightRecipeCard extends SkylightBase {
       // An id this card doesn't have may belong to another frame's card.
       if (this._recipe()) this.scrollIntoView({ block: "start" });
     } else if (!id && onRecipe) {
+      this._showPageOf(this._selected);
       this._selected = null;
       this._mode = "list";
       this._render();
@@ -301,9 +352,55 @@ class SkylightRecipeCard extends SkylightBase {
   _formKey() {
     return `${this._mode}:${this._selected}`;
   }
+  setConfig(config) {
+    const old = this._config;
+    const changed = (key) => JSON.stringify(old?.[key]) !== JSON.stringify(config?.[key]);
+    if (changed("meal_slots")) this._chosen = null;
+    if (changed("page_size")) this._pageSize = null;
+    super.setConfig(config);
+  }
+  // The meal types to filter by, in Skylight's order. "" is for recipes without one.
+  _typeChoices() {
+    if (!this._types) return [];
+    const used = new Set(this._items.map((i) => this._typeOf(i)));
+    const known = this._slotNames.filter((slot) => used.has(slot));
+    // Some recipes may use a category that's turned off on the frame.
+    const others = [...used].filter((type) => type && !known.includes(type)).sort((a, b) => a.localeCompare(b));
+    return [...known, ...others, ...(used.has("") ? [""] : [])];
+  }
+  _typeOf(item) {
+    return this._types?.[item.id] || "";
+  }
+  // Ignore chosen types that no recipe has any more, or the list would be empty for no visible reason.
+  _typeFilter() {
+    if (!this._types) return [];
+    const choices = this._typeChoices();
+    if (this._chosen === null) {
+      const wanted = [].concat(this._config.meal_slots || []).map((name) => String(name).toLowerCase());
+      return choices.filter((type) => type && wanted.includes(type.toLowerCase()));
+    }
+    return this._chosen.filter((type) => choices.includes(type));
+  }
   _visible() {
     const q = this._query.toLowerCase();
-    return this._items.filter((i) => !q || i.name.toLowerCase().includes(q) || i.description.toLowerCase().includes(q));
+    const types = this._typeFilter();
+    return this._items.filter(
+      (i) =>
+        (!types.length || types.includes(this._typeOf(i))) &&
+        (!q || i.name.toLowerCase().includes(q) || i.description.toLowerCase().includes(q))
+    );
+  }
+  _defaultPageSize() {
+    return Math.min(100, Math.max(1, Math.round(Number(this._config.page_size)) || 10));
+  }
+  // How many recipes to show on a page. 0 is all of them.
+  _perPage() {
+    return this._pageSize ?? this._defaultPageSize();
+  }
+  _showPageOf(id) {
+    const size = this._perPage();
+    const at = this._visible().findIndex((i) => i.id === id);
+    if (size && at >= 0) this._page = Math.floor(at / size);
   }
   static getStubConfig(hass) {
     return recipeStub(hass);
@@ -319,15 +416,23 @@ class SkylightRecipeCard extends SkylightBase {
   }
   async _load() {
     if (!this._hass || !this._config) return;
+    const request = ++this._request;
+    // The to-do list doesn't have meal types. They're extra: without them, only
+    // the filter is missing. Home Assistant already has them, so this doesn't
+    // send a request to Skylight.
+    const details = this._service("list_recipes", {}, true).then((res) => res.response, () => null);
     try {
-      const entity = this._config.entity;
-      const res = await this._hass.callWS({ type: "todo/item/list", entity_id: entity });
-      if (entity !== this._config.entity) return; // the setting changed meanwhile
+      const res = await this._hass.callWS({ type: "todo/item/list", entity_id: this._config.entity });
+      const info = await details;
+      if (request !== this._request) return; // a newer load is on its way
+      this._types = info?.recipes ? Object.fromEntries(info.recipes.map((r) => [r.id, r.meal_slot])) : null;
+      this._slotNames = info?.meal_slots || [];
       if (this._loadFailed) this._msg = null;
       this._loadFailed = false;
       this._items = (res.items || []).map((i) => ({ id: i.uid, name: i.summary, description: i.description || "" }));
       this._items.sort((a, b) => a.name.localeCompare(b.name));
     } catch (err) {
+      if (request !== this._request) return;
       const missing = !this._hass.states[this._config.entity];
       this._loadFailed = true;
       this._items = [];
@@ -352,7 +457,7 @@ class SkylightRecipeCard extends SkylightBase {
     else if (this._mode === "new") body = this._formHtml(null);
     else if (this._mode === "import") body = this._importHtml();
     else body = this._listHtml();
-    this._paint(`<style>${BASE_CSS}
+    const painted = this._paint(`<style>${BASE_CSS}
       :host { scroll-margin-top: calc(var(--header-height, 56px) + 8px); }
       .list { display:grid; grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); gap:8px; margin-top:12px; }
       .tile { display:flex; flex-direction:column; justify-content:space-between; gap:8px; min-height:88px; padding:12px; text-align:left;
@@ -362,25 +467,98 @@ class SkylightRecipeCard extends SkylightBase {
       li { margin: 6px 0; line-height: 1.5; }
       ul.ing, ol.steps { padding-left: 20px; }
       .grow { flex:1; min-width: 140px; }
+      .types { margin-top:12px; }
+      .pager { margin-top:12px; justify-content:space-between; }
+      .pager label { display:flex; align-items:center; gap:8px; margin:0; }
       label { display:block; margin: 10px 0 4px; font-size:.9em; color: var(--secondary-text-color); }
     </style><ha-card>${body.startsWith("<!--page-->") ? "" : `<h2>${title}</h2>`}${this._message()}${body}</ha-card>`);
-    this._bind();
+    if (painted) this._bind();
+    this._renderResults();
   }
-  _listHtml() {
+  // The list is drawn on its own, so searching doesn't touch the search box.
+  _renderResults() {
+    const results = this.shadowRoot.getElementById("results");
+    if (!results) return;
+    const html = this._resultsHtml();
+    if (results.skylightHtml === html) return;
+    results.skylightHtml = html;
+    const focused = results.contains(this.shadowRoot.activeElement) ? this.shadowRoot.activeElement : null;
+    const back = focused && { id: focused.id, recipe: focused.dataset.id };
+    results.innerHTML = html;
+    results.querySelectorAll(".tile[data-id]").forEach((tile) => tile.addEventListener("click", () => openRecipe(tile.dataset.id)));
+    const $ = (id) => this.shadowRoot.getElementById(id);
+    const turn = (n) => {
+      this._page += n;
+      this._renderResults();
+    };
+    $("page-previous")?.addEventListener("click", () => turn(-1));
+    $("page-next")?.addEventListener("click", () => turn(1));
+    $("page-size")?.addEventListener("change", (e) => {
+      // Keep the first recipe that was showing on the page.
+      const first = this._visible()[this._page * this._perPage()];
+      this._pageSize = Number(e.target.value);
+      this._page = 0;
+      if (first) this._showPageOf(first.id);
+      this._renderResults();
+    });
+    if (!back) return;
+    let target = back.id ? $(back.id) : [...results.querySelectorAll(".tile")].find((tile) => tile.dataset.id === back.recipe);
+    // On the first or last page, the button that was just used is turned off.
+    if (target?.disabled) target = $(back.id === "page-next" ? "page-previous" : "page-next");
+    target?.focus();
+  }
+  _resultsHtml() {
     const items = this._visible();
+    const size = this._perPage();
+    const pages = size ? Math.max(1, Math.ceil(items.length / size)) : 1;
+    this._page = Math.min(Math.max(0, this._page), pages - 1);
+    const from = this._page * size;
+    const shown = size ? items.slice(from, from + size) : items;
     const count = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
     const tile = (i) => {
       const p = parseRecipe(i.description);
       return `<button class="tile" data-id="${esc(i.id)}"><strong>${esc(i.name)}</strong>
         <span class="muted">${count(p.ingredients.length, "ingredient")} · ${count(p.instructions.length, "step")}</span></button>`;
     };
+    if (!items.length) return `<p class="muted">${this._items.length ? "No recipes match." : "No recipes"}</p>`;
+    const sizes = [...new Set([10, 25, 50, this._defaultPageSize()])].sort((a, b) => a - b);
+    const options = [...sizes.map((n) => [n, n]), [0, "All"]]
+      .map(([value, text]) => `<option value="${value}" ${value === size ? "selected" : ""}>${text}</option>`)
+      .join("");
+    // With this few recipes, every choice shows the same thing.
+    const pager =
+      items.length > sizes[0]
+        ? `<div class="row pager">
+            <span class="muted" role="status">${from + 1}–${from + shown.length} of ${items.length}</span>
+            <label>Per page <select id="page-size">${options}</select></label>
+            <span class="row">
+              <button class="flat" id="page-previous" aria-label="Previous page" ${this._page ? "" : "disabled"}>‹</button>
+              <span class="muted">Page ${this._page + 1} of ${pages}</span>
+              <button class="flat" id="page-next" aria-label="Next page" ${this._page < pages - 1 ? "" : "disabled"}>›</button>
+            </span></div>`
+        : "";
+    return `<div class="list">${shown.map(tile).join("")}</div>${pager}`;
+  }
+  _listHtml() {
+    const choices = this._typeChoices();
+    const chosen = this._typeFilter();
+    const types =
+      choices.length > 1
+        ? `<div class="row types" role="group" aria-label="Meal types">${choices
+            .map(
+              (type, i) =>
+                `<button class="chip" id="type-${i}" data-type="${esc(type)}" aria-pressed="${chosen.includes(type)}">${esc(type || "No meal type")}</button>`
+            )
+            .join("")}${chosen.length ? `<button class="flat" id="clear-types" aria-label="Clear meal types">Clear</button>` : ""}</div>`
+        : "";
+    // The search text is filled in by _bind, so typing doesn't change this HTML.
     return `
       <div class="row">
-        <input class="grow" id="search" placeholder="Search recipes or ingredients" value="${esc(this._query)}">
+        <input class="grow" id="search" type="search" placeholder="Search recipes or ingredients" aria-label="Search recipes or ingredients">
         <button id="new">New</button>
         <button class="flat" id="import">Import URL</button>
-      </div>
-      ${items.length ? `<div class="list">${items.map(tile).join("")}</div>` : `<p class="muted">No recipes</p>`}`;
+      </div>${types}
+      <div id="results"></div>`;
   }
   _viewHtml(r) {
     const p = parseRecipe(r.description);
@@ -417,9 +595,19 @@ class SkylightRecipeCard extends SkylightBase {
   }
   _formHtml(r) {
     const p = parseRecipe(r?.description || "");
+    const type = r ? this._typeOf(r) : "";
+    // A recipe's meal type can be changed but not removed. Its own might be turned off.
+    const types = this._slotNames.includes(type) ? this._slotNames : [type, ...this._slotNames];
+    const typeField =
+      this._types && types.some(Boolean)
+        ? `<label for="f-type">Meal type</label><select id="f-type" style="width:100%">${types
+            .map((t) => `<option value="${esc(t)}" ${t === type ? "selected" : ""}>${esc(t || "None")}</option>`)
+            .join("")}</select>`
+        : "";
     return `
       <div class="row"><button class="flat" id="back">← Back</button><strong>${r ? "Edit recipe" : "New recipe"}</strong></div>
-      <label>Name</label><input id="f-name" style="width:100%" value="${esc(r?.name || "")}">
+      <label for="f-name">Name</label><input id="f-name" style="width:100%" value="${esc(r?.name || "")}">
+      ${typeField}
       <label>Ingredients (one per line)</label><textarea id="f-ing">${esc(p.ingredients.join("\n"))}</textarea>
       <label>Instructions (one step per line)</label><textarea id="f-steps">${esc(p.instructions.join("\n"))}</textarea>
       <label>Notes</label><textarea id="f-notes" style="min-height:48px">${esc(p.notes.join("\n"))}</textarea>
@@ -439,14 +627,25 @@ class SkylightRecipeCard extends SkylightBase {
     const on = (id, fn) => $(id)?.addEventListener("click", fn);
     const search = $("search");
     if (search) {
+      search.value = this._query;
       search.addEventListener("input", (e) => {
         this._query = e.target.value;
-        this._render();
+        this._page = 0;
+        this._renderResults();
       });
     }
-    this.shadowRoot
-      .querySelectorAll(".tile[data-id]")
-      .forEach((tile) => tile.addEventListener("click", () => openRecipe(tile.dataset.id)));
+    const chooseTypes = (types) => {
+      this._chosen = types;
+      this._page = 0;
+      this._render();
+    };
+    this.shadowRoot.querySelectorAll("[data-type]").forEach((el) =>
+      el.addEventListener("click", () => {
+        const [types, type] = [this._typeFilter(), el.dataset.type];
+        chooseTypes(types.includes(type) ? types.filter((t) => t !== type) : [...types, type]);
+      })
+    );
+    on("clear-types", () => chooseTypes([]));
     for (const id of ["previous", "following"]) on(id, (e) => replaceRecipePage(e.currentTarget.dataset.to));
     on("back", () => {
       this._msg = null;
@@ -487,6 +686,8 @@ class SkylightRecipeCard extends SkylightBase {
       const notes = $("f-notes").value.trim();
       if (notes) data.description = notes;
       const editing = this._mode === "edit";
+      const type = $("f-type")?.value;
+      if (type && !(editing && type === this._typeOf(this._recipe()))) data.meal_slot = type;
       this._run(editing ? "Saved" : "Recipe created", async () => {
         if (editing) await this._service("update_recipe", { recipe: this._selected, ...data });
         else await this._service("create_recipe", data);
@@ -622,7 +823,7 @@ class SkylightMealPlanCard extends SkylightBase {
       })
       .join("");
     const scrolled = this.shadowRoot.querySelector(".scroll")?.scrollLeft || 0;
-    this._paint(`<style>${BASE_CSS}
+    const painted = this._paint(`<style>${BASE_CSS}
       .scroll { overflow-x:auto; }
       table { border-collapse: collapse; width:100%; min-width: ${120 + cols.length * 120}px; }
       th, td { border-bottom:1px solid var(--divider-color); padding:6px; text-align:left; vertical-align: top; }
@@ -647,7 +848,7 @@ class SkylightMealPlanCard extends SkylightBase {
     </ha-card>`);
     // On a phone the table scrolls sideways, and a refresh shouldn't move it.
     if (scrolled) this.shadowRoot.querySelector(".scroll").scrollLeft = scrolled;
-    this._bind();
+    if (painted) this._bind();
   }
   _addForm() {
     const options = this._recipes.map((r) => `<option>${esc(r)}</option>`).join("");
@@ -719,6 +920,11 @@ const APPLY_TO = [
   ["future", "This and future events"],
   ["all", "All events"],
 ];
+// Skylight can't bring back what's deleted, so say exactly what will be.
+const confirmDelete = (name, scope) => {
+  const what = { one: `only this "${name}"`, future: `this "${name}" and all later ones`, all: `every "${name}"` }[scope];
+  return confirm(`Delete ${what || `"${name}"`}? This can't be undone.`);
+};
 const MEAL_APPLY_TO = [
   ["one", "This meal only"],
   ["future", "This and future meals"],
@@ -819,17 +1025,6 @@ class SkylightCalendarCard extends SkylightBase {
     this._hass = hass;
     if (first) this._load(true);
   }
-  get _lang() {
-    return this._hass?.locale?.language || undefined;
-  }
-  _today() {
-    // Skylight times are shown in Home Assistant's time zone, so "today" is too.
-    try {
-      return new Intl.DateTimeFormat("en-CA", { timeZone: this._hass?.config?.time_zone }).format(new Date());
-    } catch (err) {
-      return localDate(new Date());
-    }
-  }
   _firstWeekday() {
     const named = WEEKDAYS.indexOf(this._hass?.locale?.first_weekday);
     if (named >= 0) return named;
@@ -839,20 +1034,6 @@ class SkylightCalendarCard extends SkylightBase {
     } catch (err) {
       return 0;
     }
-  }
-  _label(day, options) {
-    return new Date(`${day}T00:00:00Z`).toLocaleDateString(this._lang, { timeZone: "UTC", ...options });
-  }
-  _time(iso) {
-    const format = this._hass?.locale?.time_format;
-    const hour12 = format === "12" ? true : format === "24" ? false : undefined;
-    // The wall-clock part is already in Home Assistant's time zone.
-    return new Date(`${iso.slice(0, 16)}:00Z`).toLocaleTimeString(this._lang, {
-      timeZone: "UTC",
-      hour: "numeric",
-      minute: "2-digit",
-      hour12,
-    });
   }
   _range() {
     if (this._view === "agenda") return { start: this._cursor, days: this._agendaDays() };
@@ -954,15 +1135,13 @@ class SkylightCalendarCard extends SkylightBase {
     const error = this._loadError
       ? `<div class="error" role="alert">${esc(this._loadError)}</div><button class="flat" id="retry">Try again</button>`
       : "";
-    this._paint(`<style>${BASE_CSS}
+    const painted = this._paint(`<style>${BASE_CSS}
       ha-card { container-type: inline-size; }
       .grow { flex:1; min-width: 120px; }
       .filters, .filter-panel, .filter-group { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
       .filters { margin:12px 0; }
       .filter-panel { gap:8px 16px; }
       #filters-toggle, .filter-name { display:none; }
-      .chip { display:inline-flex; align-items:center; gap:6px; background:transparent; color:var(--primary-text-color); border:1px solid var(--divider-color); }
-      .chip[aria-pressed="true"] { background:var(--secondary-background-color); border-color:var(--primary-color); font-weight:500; }
       .dot { width:10px; height:10px; border-radius:50%; background:var(--c, var(--primary-color)); flex:none; }
       .grid { display:grid; grid-template-columns:repeat(7, minmax(0,1fr)); gap:2px; }
       .wd { text-align:center; padding:4px 0; }
@@ -1009,7 +1188,7 @@ class SkylightCalendarCard extends SkylightBase {
         .pills .extra { display:none; }
       }
     </style><ha-card>${this._headerHtml()}${this._message()}${error}${body}</ha-card>`);
-    this._bind();
+    if (painted) this._bind();
   }
   _headerHtml() {
     const title = esc(this._config.title || "Calendar");
@@ -1300,7 +1479,9 @@ class SkylightCalendarCard extends SkylightBase {
       }
       <label class="field" for="e-location">Location</label><input class="wide" id="e-location" value="${esc(from.location)}">
       <label class="field" for="e-notes">Notes</label><textarea id="e-notes">${esc(from.notes)}</textarea>
-      <div class="row" style="margin-top:12px"><button type="submit" ${this._busy ? "disabled" : ""}>${this._busy ? busyLabel : label}</button></div>
+      <div class="row" style="margin-top:12px"><button type="submit" ${this._busy ? "disabled" : ""}>${this._busy ? busyLabel : label}</button>${
+        editing ? `<span class="grow"></span><button type="button" class="danger" id="e-delete" ${this._busy ? "disabled" : ""}>Delete</button>` : ""
+      }</div>
     </form>`;
   }
   _bind() {
@@ -1449,6 +1630,17 @@ class SkylightCalendarCard extends SkylightBase {
     };
     sync();
     form.addEventListener("change", sync);
+    $("e-delete")?.addEventListener("click", () => {
+      const event = this._editing;
+      if (this._busy) return;
+      const data = { event_id: event.id };
+      if (event.recurring) data.apply_to = $("e-apply").value;
+      if (!confirmDelete(event.summary, data.apply_to)) return;
+      this._run(`Deleted "${event.summary}"`, async () => {
+        await this._service("delete_event", data);
+        this._mode = "browse";
+      });
+    });
     let lastStart = $("e-start").value;
     $("e-start").addEventListener("change", () => {
       const [start, end] = [$("e-start").value, $("e-end").value];
@@ -1519,6 +1711,574 @@ class SkylightCalendarCard extends SkylightBase {
         if (start !== from.start) this._goTo(start);
       });
     });
+  }
+}
+
+// ── Chores and rewards card ──────────────────────────────────────────────
+
+// The entities that change when chores, stars or rewards do.
+const CHORE_KEYS = ["member_chores", "up_for_grabs", "member_rewards", "stars", "chores_today"];
+const CHORE_APPLY_TO = [
+  ["one", "This chore only"],
+  ["future", "This and future chores"],
+  ["all", "All of these chores"],
+];
+// Groups that aren't a family member, whose ids are numbers.
+const ANYONE = "anyone";
+const OTHER = "other";
+
+class SkylightChoresCard extends SkylightBase {
+  static needsEntity = false;
+  constructor() {
+    super();
+    this._mode = "browse"; // browse | chore | reward
+    this._editing = null; // the chore or reward being edited, as it was when the form opened; null when adding
+    this._formId = 0;
+    this._view = null; // chores | rewards; null until chosen on the card
+    this._chosen = []; // the chosen groups; none means all
+    this._claiming = null; // id of the up-for-grabs chore waiting for who did it
+    this._recent = new Set(); // done on this card, so still shown (and undoable) when done ones are hidden
+    this._data = null;
+    this._loadError = null;
+    this._request = 0;
+    this._stamp = null;
+  }
+  static getStubConfig() {
+    return {};
+  }
+  setConfig(config) {
+    const old = this._config;
+    if (old?.default_view !== config?.default_view || old?.show !== config?.show) this._view = null;
+    super.setConfig(config);
+  }
+  connectedCallback() {
+    // Also moves on to the next day's chores.
+    this._timer = setInterval(() => {
+      if (!document.hidden) this._load();
+    }, REFRESH_MS);
+    if (this._hass && this._data) this._load();
+  }
+  disconnectedCallback() {
+    clearInterval(this._timer);
+    clearTimeout(this._soon);
+  }
+  set hass(hass) {
+    const first = !this._hass;
+    this._hass = hass;
+    if (first || hass.entities !== this._entities) {
+      this._entities = hass.entities;
+      this._watched = Object.keys(hass.entities || {}).filter((id) => {
+        const entity = hass.entities[id];
+        return entity.platform === "skylight" && CHORE_KEYS.includes(entity.translation_key);
+      });
+    }
+    const stamp = this._watched.map((id) => hass.states[id]?.last_updated).join();
+    if (!first && stamp === this._stamp) return;
+    this._stamp = stamp;
+    clearTimeout(this._soon);
+    if (first) this._load();
+    // One refresh updates several entities, one after another. Load once for all of them.
+    else this._soon = setTimeout(() => this._load(), 200);
+  }
+  // Home Assistant already has all of this, so it doesn't send a request to Skylight.
+  async _load() {
+    if (!this._hass || !this._config) return;
+    const request = ++this._request;
+    try {
+      const res = await this._service("get_chores", {}, true);
+      if (request !== this._request) return; // a newer load is on its way
+      this._data = res.response;
+      this._loadError = null;
+    } catch (err) {
+      if (request !== this._request) return;
+      this._loadError = `Couldn't load chores and rewards: ${err?.message || err}`;
+    }
+    this._render();
+  }
+  _views() {
+    return ["chores", "rewards"].includes(this._config.show) ? [this._config.show] : ["chores", "rewards"];
+  }
+  _activeView() {
+    const views = this._views();
+    return [this._view, this._config.default_view].find((view) => views.includes(view)) || views[0];
+  }
+  _canEdit() {
+    return this._config.allow_editing !== false;
+  }
+  _days() {
+    // Home Assistant loads chores up to a week ahead.
+    return Math.min(8, Math.max(1, Math.round(Number(this._config.days)) || 1));
+  }
+  // Family members this card is for.
+  _members() {
+    const wanted = [].concat(this._config.people || []).map((person) => String(person).toLowerCase());
+    const { members } = this._data;
+    return wanted.length ? members.filter((m) => wanted.includes(m.name.toLowerCase()) || wanted.includes(m.id)) : members;
+  }
+  _isMember(id) {
+    return this._data.members.some((m) => m.id === id);
+  }
+  _chores() {
+    const today = this._today();
+    const end = addDays(today, this._days());
+    const shown = (chore) => {
+      if (chore.complete && this._config.show_completed === false && !this._recent.has(chore.id)) return false;
+      if (!chore.date) return true;
+      // Chores that are overdue stay until they're done.
+      return chore.date < today ? !chore.complete || this._recent.has(chore.id) : chore.date < end;
+    };
+    const order = (chore) => `${chore.complete ? 1 : 0}${chore.date || "9"}${chore.time || "99"}${chore.summary}`;
+    return (this._data.chores || [])
+      .filter(shown)
+      .sort((a, b) => order(a).localeCompare(order(b)))
+      .map((chore) => ({
+        ...chore,
+        group: this._isMember(chore.assignee_id) ? chore.assignee_id : chore.up_for_grabs ? ANYONE : OTHER,
+      }));
+  }
+  _rewards() {
+    return (this._data.rewards || [])
+      .filter((r) => !r.redeemed_at || this._config.show_completed !== false || this._recent.has(r.id))
+      .sort((a, b) => Boolean(a.redeemed_at) - Boolean(b.redeemed_at) || a.points - b.points || a.name.localeCompare(b.name))
+      .map((reward) => ({ ...reward, group: this._isMember(reward.member_id) ? reward.member_id : OTHER }));
+  }
+  // Who the items are for. Each member is always there, and the rest only when they're needed.
+  _groups(view, items) {
+    const groups = this._members().map((m) => ({ ...m, member: true }));
+    const add = (id, name) => {
+      if (items.some((item) => item.group === id)) groups.push({ id, name });
+    };
+    if (view === "chores" && this._config.show_up_for_grabs !== false) add(ANYONE, "Up for grabs");
+    if (![].concat(this._config.people || []).length) add(OTHER, "Everyone else");
+    return groups;
+  }
+  _formKey() {
+    return this._mode === "browse" ? `browse:${this._activeView()}` : `form:${this._formId}`;
+  }
+  _render() {
+    if (!this._config) return;
+    if (this._mode !== "browse" && !this._canEdit()) this._mode = "browse";
+    let body;
+    if (!this._data) body = this._loadError ? "" : `<p class="muted">Loading…</p>`;
+    else if (this._mode === "chore") body = this._choreFormHtml();
+    else if (this._mode === "reward") body = this._rewardFormHtml();
+    else body = this._browseHtml();
+    const error = this._loadError
+      ? `<div class="error" role="alert">${esc(this._loadError)}</div><button class="flat" id="retry">Try again</button>`
+      : "";
+    const painted = this._paint(`<style>${BASE_CSS}
+      .grow { flex:1; min-width:120px; }
+      .bar { margin-bottom:12px; }
+      .dot { width:10px; height:10px; border-radius:50%; background:var(--c, var(--primary-color)); flex:none; }
+      .group { margin:16px 0 0; }
+      .group h3 { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin:0 0 4px; font-size:1em; font-weight:500; }
+      .group h3 .name { flex:1; overflow-wrap:anywhere; }
+      .item { display:flex; align-items:center; gap:12px; padding:8px 0; border-bottom:1px solid var(--divider-color); }
+      .item .what { flex:1; min-width:0; overflow-wrap:anywhere; }
+      .item .what > * { display:block; }
+      .item .notes { white-space:pre-line; }
+      .item.done .title { text-decoration:line-through; color:var(--secondary-text-color); }
+      .late { color:var(--error-color, #db4437); }
+      .tick { flex:none; display:grid; place-items:center; width:44px; height:44px; padding:0; border-radius:50%;
+        background:transparent; border:2px solid var(--primary-color); color:transparent; font-size:1.2em; }
+      .tick[aria-checked="true"] { background:var(--primary-color); color:var(--text-primary-color, #fff); }
+      .who { padding:8px 0 12px; border-bottom:1px solid var(--divider-color); }
+      .field { display:block; margin:10px 0 4px; font-size:.9em; color:var(--secondary-text-color); }
+      .wide { width:100%; }
+      .people { border:1px solid var(--divider-color); border-radius:8px; padding:4px; margin:0; max-height:240px; overflow:auto; }
+      .check { display:flex; align-items:center; gap:8px; padding:8px; cursor:pointer; min-height:36px; box-sizing:border-box; }
+      .check input { min-height:0; width:18px; height:18px; margin:0; }
+      [hidden] { display:none !important; }
+    </style><ha-card>${this._headerHtml()}${this._message()}${error}${body}</ha-card>`);
+    if (painted) this._bind();
+  }
+  _headerHtml() {
+    const views = this._views();
+    const view = this._activeView();
+    const fallback = views.length > 1 ? "Chores and rewards" : view === "chores" ? "Chores" : "Rewards";
+    const title = esc(this._config.title || fallback);
+    if (this._mode !== "browse") return `<h2>${title}</h2>`;
+    const tabs =
+      views.length > 1
+        ? views
+            .map(
+              (v) =>
+                `<button class="chip" id="view-${v}" data-view="${v}" aria-pressed="${v === view}">${v === "chores" ? "Chores" : "Rewards"}</button>`
+            )
+            .join("")
+        : "";
+    const add = this._canEdit()
+      ? `<button id="add" ${this._data ? "" : "disabled"}>${view === "chores" ? "Add chore" : "Add reward"}</button>`
+      : "";
+    return `<div class="row"><h2 class="grow">${title}</h2>${add}</div>${tabs ? `<div class="row bar" role="group" aria-label="Show">${tabs}</div>` : ""}`;
+  }
+  _browseHtml() {
+    const view = this._activeView();
+    if (!this._data[view]) {
+      const name = view === "chores" ? "Chores" : "Rewards";
+      return `<p class="muted">${name} couldn't be loaded. They might be turned off on this frame.</p>`;
+    }
+    const items = view === "chores" ? this._chores() : this._rewards();
+    const groups = this._groups(view, items);
+    if (!this._members().length && this._data.members.length) {
+      return `<p class="muted">Nobody on this frame matches the people in this card's settings.</p>`;
+    }
+    if (!groups.length) return `<p class="muted">Nothing here.</p>`;
+    const chosen = this._chosen.filter((id) => groups.some((group) => group.id === id));
+    const chips =
+      groups.length > 1
+        ? `<div class="row" role="group" aria-label="People">${groups
+            .map(
+              (group) => `<button class="chip" id="group-${esc(group.id)}" data-group="${esc(group.id)}" aria-pressed="${chosen.includes(group.id)}">
+                <span class="dot" style="--c:${safeColor(group.color)}"></span>${esc(group.name)}</button>`
+            )
+            .join("")}</div>`
+        : "";
+    const sections = groups
+      .filter((group) => !chosen.length || chosen.includes(group.id))
+      .map((group) => {
+        const mine = items.filter((item) => item.group === group.id);
+        const done = mine.filter((item) => item.complete).length;
+        const progress = view === "chores" && mine.length && this._config.show_completed !== false ? `${done} of ${mine.length} done` : "";
+        const stars = group.member && typeof group.stars === "number" ? `⭐ ${group.stars}` : "";
+        const rows = mine.map((item) => (view === "chores" ? this._choreHtml(item) : this._rewardHtml(item, group))).join("");
+        const empty = view === "chores" ? "Nothing to do." : "No rewards yet.";
+        return `<section class="group"><h3><span class="dot" style="--c:${safeColor(group.color)}"></span><span class="name">${esc(group.name)}</span>
+          <span class="muted">${esc([progress, stars].filter(Boolean).join(" · "))}</span></h3>${rows || `<p class="muted">${empty}</p>`}</section>`;
+      });
+    return chips + sections.join("");
+  }
+  _editButton(item, name) {
+    return this._canEdit()
+      ? `<button class="flat" id="edit-${esc(item.id)}" data-edit="${esc(item.id)}" aria-label="${esc(`Edit ${name}`)}">Edit</button>`
+      : "";
+  }
+  _choreHtml(chore) {
+    const today = this._today();
+    const late = chore.date && chore.date < today && !chore.complete;
+    const day = !chore.date || chore.date === today ? "" : this._label(chore.date, { weekday: "short", day: "numeric", month: "short" });
+    const details = [
+      late ? `<span class="late">Overdue: ${esc(day)}</span>` : esc(day),
+      chore.time ? esc(this._time(`${today}T${chore.time}`)) : "",
+      chore.stars ? `⭐ ${esc(chore.stars)}` : "",
+      chore.recurring ? "Repeats" : "",
+    ].filter(Boolean);
+    const who =
+      this._claiming === chore.id && !chore.complete
+        ? `<div class="who" role="group" aria-label="${esc(`Who did ${chore.summary}?`)}"><span class="field">Who did it?</span><div class="row">${this._data.members
+            .map(
+              (m) => `<button class="chip" id="claim-${esc(m.id)}" data-claim="${esc(m.id)}" ${this._busy ? "disabled" : ""}>
+                <span class="dot" style="--c:${safeColor(m.color)}"></span>${esc(m.name)}</button>`
+            )
+            .join("")}<button class="flat" id="claim-cancel">Cancel</button></div></div>`
+        : "";
+    return `<div class="item ${chore.complete ? "done" : ""}">
+      <button class="tick" id="tick-${esc(chore.id)}" data-tick="${esc(chore.id)}" role="checkbox" aria-checked="${chore.complete}"
+        aria-label="${esc(chore.summary)}" ${this._busy ? "disabled" : ""}>✓</button>
+      <span class="what"><span class="title">${chore.emoji ? `${esc(chore.emoji)} ` : ""}${esc(chore.summary)}</span>
+        ${details.length ? `<span class="muted">${details.join(" · ")}</span>` : ""}
+        ${chore.description ? `<span class="muted notes">${esc(chore.description)}</span>` : ""}</span>
+      ${this._editButton(chore, chore.summary)}</div>${who}`;
+  }
+  _rewardHtml(reward, group) {
+    const redeemed = Boolean(reward.redeemed_at);
+    const short = !redeemed && typeof group.stars === "number" ? reward.points - group.stars : 0;
+    const details = [
+      `⭐ ${esc(reward.points)}`,
+      redeemed ? esc(this._redeemedOn(reward.redeemed_at)) : "",
+      short > 0 ? `${short} more to go` : "",
+      reward.repeatable ? "Can be used again" : "",
+    ].filter(Boolean);
+    const label = redeemed ? "Undo" : "Redeem";
+    return `<div class="item ${redeemed ? "done" : ""}">
+      <span class="what"><span class="title">${reward.emoji ? `${esc(reward.emoji)} ` : ""}${esc(reward.name)}</span>
+        <span class="muted">${details.join(" · ")}</span>
+        ${reward.description ? `<span class="muted notes">${esc(reward.description)}</span>` : ""}</span>
+      ${redeemed ? "" : this._editButton(reward, reward.name)}
+      <button class="${redeemed ? "flat" : ""}" id="redeem-${esc(reward.id)}" data-redeem="${esc(reward.id)}"
+        aria-label="${esc(`${label} ${reward.name}`)}" ${this._busy || short > 0 ? "disabled" : ""}>${label}</button></div>`;
+  }
+  _redeemedOn(when) {
+    try {
+      const day = new Intl.DateTimeFormat("en-CA", { timeZone: this._hass.config?.time_zone }).format(new Date(when));
+      return `Redeemed ${this._label(day, { day: "numeric", month: "short" })}`;
+    } catch (err) {
+      return "Redeemed";
+    }
+  }
+  // The people to tick when a form opens to add something.
+  _likelyPeople() {
+    const ids = this._members().map((m) => m.id);
+    const chosen = this._chosen.filter((id) => ids.includes(id));
+    return chosen.length ? chosen : ids.length === 1 ? ids : [];
+  }
+  _openForm(mode, item = null) {
+    this._mode = mode;
+    this._editing = item;
+    this._formId += 1;
+    this._claiming = null;
+    this._msg = null;
+    this._render();
+    this.shadowRoot.getElementById("f-name")?.focus();
+  }
+  _peopleHtml() {
+    const likely = this._likelyPeople();
+    if (!this._data.members.length) return `<p class="muted">Skylight doesn't list any family members.</p>`;
+    return `<div class="people" id="f-people" role="group" aria-label="Who's it for?">${this._data.members
+      .map(
+        (m) => `<label class="check"><input type="checkbox" id="f-who-${esc(m.id)}" data-member="${esc(m.id)}" ${
+          likely.includes(m.id) ? "checked" : ""
+        }><span class="dot" style="--c:${safeColor(m.color)}"></span>${esc(m.name)}</label>`
+      )
+      .join("")}</div>`;
+  }
+  _formTop(title) {
+    return `<div class="row"><button type="button" class="flat" id="cancel" ${this._busy ? "disabled" : ""}>← Back</button><strong>${title}</strong></div>`;
+  }
+  _formEnd(label) {
+    const off = this._busy ? "disabled" : "";
+    return `<div class="row" style="margin-top:12px"><button type="submit" ${off}>${this._busy ? "Saving…" : label}</button>${
+      this._editing ? `<span class="grow"></span><button type="button" class="danger" id="delete" ${off}>Delete</button>` : ""
+    }</div>`;
+  }
+  // What the forms start with. When editing, anything still the same isn't sent.
+  _choreStart() {
+    const chore = this._editing;
+    if (!chore) return { name: "", emoji: "", date: this._today(), time: "", stars: 0, notes: "" };
+    return {
+      name: oneLine(chore.summary),
+      emoji: oneLine(chore.emoji),
+      // "" is someone Skylight doesn't list as a family member.
+      who: this._isMember(chore.assignee_id) ? chore.assignee_id : chore.up_for_grabs ? ANYONE : "",
+      date: chore.date || "",
+      time: chore.time || "",
+      stars: chore.stars || 0,
+      notes: String(chore.description || "").replace(/\r\n?/g, "\n").trim(),
+    };
+  }
+  _choreFormHtml() {
+    const chore = this._editing;
+    const from = this._choreStart();
+    const options = (list, chosen) =>
+      list.map(([v, l]) => `<option value="${esc(v)}" ${v === chosen ? "selected" : ""}>${esc(l)}</option>`).join("");
+    const people = this._data.members.map((m) => [m.id, m.name]);
+    // Skylight doesn't let routines be up for grabs.
+    if (!chore?.routine || from.who === ANYONE) people.push([ANYONE, "Up for grabs (anyone can do it)"]);
+    if (chore && !from.who) people.unshift(["", "Someone else"]);
+    const who = chore
+      ? `<label class="field" for="f-who">Who's it for?</label><select class="wide" id="f-who">${options(people, from.who)}</select>`
+      : `<label class="check"><input type="checkbox" id="f-anyone"> Up for grabs (anyone can do it)</label>
+        <div id="f-assign"><span class="field">Who's it for? Each person gets their own chore.</span>${this._peopleHtml()}</div>`;
+    return `<form id="form">${this._formTop(chore ? "Edit chore" : "New chore")}
+      ${
+        chore?.recurring
+          ? `<label class="field" for="f-apply">This chore repeats. Change or delete:</label><select class="wide" id="f-apply">${options(CHORE_APPLY_TO, "one")}</select>`
+          : ""
+      }
+      <label class="field" for="f-name">Chore</label><input class="wide" id="f-name" value="${esc(from.name)}" required>
+      <label class="field" for="f-emoji">Emoji</label><input id="f-emoji" size="6" value="${esc(from.emoji)}" placeholder="🧹">
+      ${who}
+      <label class="field" for="f-date">Date</label><input class="wide" type="date" id="f-date" value="${esc(from.date)}">
+      <p class="muted" id="f-date-help" hidden>To move a chore to another day, choose This chore only.</p>
+      ${
+        chore?.routine
+          ? "" /* a routine's time is part of how it repeats */
+          : `<label class="field" for="f-time">Time (optional)</label><input class="wide" type="time" id="f-time" value="${esc(from.time)}">`
+      }
+      <label class="field" for="f-stars">Stars</label><input class="wide" type="number" id="f-stars" min="0" max="1000" step="1" value="${esc(from.stars || "")}" placeholder="0">
+      ${chore ? "" : `<label class="field" for="f-repeat">Repeats</label><select class="wide" id="f-repeat">${options(REPEATS, "")}</select>`}
+      <label class="field" for="f-notes">Notes</label><textarea id="f-notes">${esc(from.notes)}</textarea>
+      ${this._formEnd(chore ? "Save" : "Add chore")}</form>`;
+  }
+  _rewardStart() {
+    const reward = this._editing;
+    return {
+      name: oneLine(reward?.name),
+      emoji: oneLine(reward?.emoji),
+      points: reward?.points || 0,
+      repeatable: Boolean(reward?.repeatable),
+      notes: String(reward?.description || "").replace(/\r\n?/g, "\n").trim(),
+    };
+  }
+  _rewardFormHtml() {
+    const reward = this._editing;
+    const from = this._rewardStart();
+    return `<form id="form">${this._formTop(reward ? "Edit reward" : "New reward")}
+      <label class="field" for="f-name">Reward</label><input class="wide" id="f-name" value="${esc(from.name)}" required>
+      <label class="field" for="f-emoji">Emoji</label><input id="f-emoji" size="6" value="${esc(from.emoji)}" placeholder="🍦">
+      <label class="field" for="f-points">Cost in stars</label><input class="wide" type="number" id="f-points" min="1" max="10000" step="1" value="${esc(from.points || "")}" required>
+      ${reward ? "" : `<span class="field">Who's it for? Each person gets their own reward.</span>${this._peopleHtml()}`}
+      <label class="check"><input type="checkbox" id="f-repeatable" ${from.repeatable ? "checked" : ""}> Can be used again after it's redeemed</label>
+      <label class="field" for="f-notes">Notes</label><textarea id="f-notes">${esc(from.notes)}</textarea>
+      ${this._formEnd(reward ? "Save" : "Add reward")}</form>`;
+  }
+  _bind() {
+    const $ = (id) => this.shadowRoot.getElementById(id);
+    const on = (id, fn) => $(id)?.addEventListener("click", fn);
+    const all = (selector, fn) => this.shadowRoot.querySelectorAll(selector).forEach((el) => el.addEventListener("click", () => fn(el)));
+    const chore = (id) => this._data.chores.find((c) => c.id === id);
+    const reward = (id) => this._data.rewards.find((r) => r.id === id);
+    on("retry", () => this._load());
+    on("add", () => this._openForm(this._activeView() === "chores" ? "chore" : "reward"));
+    on("cancel", () => {
+      this._mode = "browse";
+      this._msg = null;
+      this._render();
+    });
+    all("[data-view]", (el) => {
+      this._view = el.dataset.view;
+      this._claiming = null;
+      this._msg = null;
+      this._render();
+    });
+    all("[data-group]", (el) => {
+      const id = el.dataset.group;
+      this._chosen = this._chosen.includes(id) ? this._chosen.filter((g) => g !== id) : [...this._chosen, id];
+      this._render();
+    });
+    all("[data-edit]", (el) => {
+      if (this._activeView() === "chores") this._openForm("chore", chore(el.dataset.edit));
+      else this._openForm("reward", reward(el.dataset.edit));
+    });
+    all("[data-tick]", (el) => {
+      const item = chore(el.dataset.tick);
+      // Skylight has to know who did an up-for-grabs chore, and rejects a name for any other.
+      if (item.up_for_grabs && !item.complete) {
+        this._claiming = this._claiming === item.id ? null : item.id;
+        return this._render();
+      }
+      return this._complete(item);
+    });
+    all("[data-claim]", (el) => this._complete(chore(this._claiming), el.dataset.claim));
+    on("claim-cancel", () => {
+      this._claiming = null;
+      this._render();
+    });
+    all("[data-redeem]", (el) => this._redeem(reward(el.dataset.redeem)));
+    this._bindForm($);
+  }
+  _complete(chore, member) {
+    if (!chore || this._busy) return undefined;
+    const undo = chore.complete;
+    const data = { chore_id: chore.id, ...(undo ? { undo } : {}), ...(member ? { assignee: member } : {}) };
+    return this._run(undo ? `"${chore.summary}" isn't done any more` : `Done: "${chore.summary}"`, async () => {
+      await this._service("complete_chore", data);
+      this._claiming = null;
+      this._recent.add(chore.id);
+    });
+  }
+  _redeem(reward) {
+    if (!reward || this._busy) return;
+    const undo = Boolean(reward.redeemed_at);
+    const name = this._data.members.find((m) => m.id === reward.member_id)?.name;
+    const cost = `${reward.points} star${reward.points === 1 ? "" : "s"}`;
+    const question = `Redeem "${reward.name}"${name ? ` for ${name}` : ""}? It costs ${cost}.`;
+    if (!undo && !confirm(question)) return;
+    this._run(undo ? `Gave back ${cost} for "${reward.name}"` : `Redeemed "${reward.name}"`, async () => {
+      await this._service("redeem_reward", { reward_id: reward.id, ...(undo ? { undo } : {}) });
+      this._recent.add(reward.id);
+    });
+  }
+  _bindForm($) {
+    const form = $("form");
+    if (!form) return;
+    const scope = () => $("f-apply")?.value;
+    const from = this._mode === "chore" ? this._choreStart() : this._rewardStart();
+    const sync = () => {
+      if ($("f-assign")) $("f-assign").hidden = $("f-anyone").checked;
+      if (!scope()) return;
+      const several = scope() !== "one";
+      if (several) $("f-date").value = from.date;
+      $("f-date").disabled = several;
+      $("f-date-help").hidden = !several;
+    };
+    sync();
+    form.addEventListener("change", sync);
+    $("delete")?.addEventListener("click", () => {
+      if (this._busy) return;
+      const item = this._editing;
+      const isChore = this._mode === "chore";
+      const name = isChore ? item.summary : item.name;
+      if (!confirmDelete(name, scope())) return;
+      this._run(`Deleted "${name}"`, async () => {
+        if (isChore) await this._service("delete_chore", { chore_id: item.id, ...(scope() ? { apply_to: scope() } : {}) });
+        else await this._service("delete_reward", { reward_id: item.id });
+        this._mode = "browse";
+      });
+    });
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      if (this._busy) return;
+      const editing = this._editing;
+      const value = (id) => $(id)?.value.trim() || "";
+      const people = [...this.shadowRoot.querySelectorAll("[data-member]:checked")].map((el) => el.dataset.member);
+      // The action to run and its data, or a string saying what's missing.
+      const request = this._mode === "chore" ? this._choreRequest(value, from, people, $) : this._rewardRequest(value, from, people, $);
+      if (typeof request === "string") {
+        this._msg = { ok: false, text: request };
+        this._render();
+        return;
+      }
+      const [service, data] = request;
+      if (editing && !Object.keys(data).length) {
+        this._mode = "browse";
+        this._msg = { ok: true, text: "Nothing was changed" };
+        this._render();
+        return;
+      }
+      if (editing && this._mode === "chore") Object.assign(data, { chore_id: editing.id, ...(scope() ? { apply_to: scope() } : {}) });
+      else if (editing) data.reward_id = editing.id;
+      this._run(`${editing ? "Saved" : "Added"} "${value("f-name")}"`, async () => {
+        await this._service(service, data);
+        this._mode = "browse";
+      });
+    });
+  }
+  _choreRequest(value, from, people, $) {
+    const chore = this._editing;
+    const [name, emoji, date, time, notes] = ["f-name", "f-emoji", "f-date", "f-time", "f-notes"].map(value);
+    const stars = Number(value("f-stars"));
+    const data = {};
+    if (!name) return "Give the chore a name";
+    if (!Number.isInteger(stars) || stars < 0) return "Stars have to be a whole number";
+    // Some chores have no date, but a date can't be removed.
+    if (!date && (!chore || from.date)) return "Choose a date";
+    if (name !== from.name) data.summary = name;
+    if (emoji !== from.emoji) data.emoji = emoji;
+    if (!chore || date !== from.date) data.start = date;
+    if ($("f-time") && time !== from.time) data.start_time = time || null;
+    if (stars !== from.stars) data.reward_points = stars;
+    if (notes !== from.notes) data.description = notes;
+    if (!chore) {
+      if ($("f-anyone").checked) data.up_for_grabs = true;
+      else if (people.length) data.assignees = people;
+      else return "Choose who it's for, or make it up for grabs";
+      if (value("f-repeat")) data.rrule = value("f-repeat");
+      return ["create_chore", data];
+    }
+    const who = value("f-who");
+    if (who && who !== from.who) {
+      if (who === ANYONE) data.up_for_grabs = true;
+      else data.assignees = [who];
+      if (who !== ANYONE && chore.up_for_grabs) data.up_for_grabs = false;
+    }
+    return ["update_chore", data];
+  }
+  _rewardRequest(value, from, people, $) {
+    const [name, emoji, notes] = ["f-name", "f-emoji", "f-notes"].map(value);
+    const points = Number(value("f-points"));
+    const repeatable = $("f-repeatable").checked;
+    const data = {};
+    if (!name) return "Give the reward a name";
+    if (!Number.isInteger(points) || points < 1) return "A reward has to cost at least 1 star";
+    if (name !== from.name) data.name = name;
+    if (emoji !== from.emoji) data.emoji = emoji;
+    if (points !== from.points) data.points = points;
+    if (repeatable !== from.repeatable) data.repeatable = repeatable;
+    if (notes !== from.notes) data.description = notes;
+    if (this._editing) return ["update_reward", data];
+    if (!people.length) return "Choose who it's for";
+    return ["create_reward", { ...data, assignees: people }];
   }
 }
 
@@ -1594,15 +2354,13 @@ class SkylightAddRecipeCard extends SkylightBase {
             .map((r) => `<button class="flat" data-recipe="${esc(r.id)}">Open ${esc(r.name)}</button>`)
             .join("")}</div>`
         : "";
-    this._paint(`<style>${BASE_CSS}
+    const painted = this._paint(`<style>${BASE_CSS}
       .tabs { margin-bottom: 8px; }
-      .chip { background:transparent; color:var(--primary-text-color); border:1px solid var(--divider-color); }
-      .chip[aria-pressed="true"] { background:var(--secondary-background-color); border-color:var(--primary-color); font-weight:500; }
       label { display:block; margin: 10px 0 4px; font-size:.9em; color: var(--secondary-text-color); }
       .wide { width:100%; }
     </style><ha-card><h2>${esc(this._config.title || "Add recipe")}</h2>${this._message()}${created}
       ${ready ? `${tabs}${this._formHtml(tab)}` : `<p class="muted">Loading…</p>`}</ha-card>`);
-    this._bind();
+    if (painted) this._bind();
   }
   _formHtml(tab) {
     const slots = this._slots();
@@ -1713,7 +2471,7 @@ const pick = (hass, domain, key) => {
   // Without a match, at least keep to Skylight's entities of the right kind.
   return { entity: found.length ? { include_entities: found } : { filter: { domain, integration: "skylight" } } };
 };
-const daysUpTo = (max) => ({ number: { min: 1, max, step: 1, mode: "box" } });
+const upTo = (max) => ({ number: { min: 1, max, step: 1, mode: "box" } });
 
 const FIELDS = {
   title: ["Title"],
@@ -1727,6 +2485,11 @@ const FIELDS = {
   meal_slots: ["Meals to show at first", "Leave empty to show them all. Changing this resets the filters saved in each browser."],
   recipes_path: ["Recipes view", "The dashboard view with your recipe card, if it isn't on this one."],
   sidekick: ["Sidekick options"],
+  page_size: ["Recipes on each page", "You can also change this on the card."],
+  show: ["What to show"],
+  show_up_for_grabs: ["Show up-for-grabs chores"],
+  show_completed: ["Show finished chores and redeemed rewards"],
+  allow_editing: ["Allow adding, editing and deleting", "Turn this off to only allow ticking chores and redeeming rewards. It only changes this card, not what people can do elsewhere."],
   config_entry_id: ["Frame", "Needed when you have more than one Skylight frame."],
 };
 
@@ -1739,7 +2502,7 @@ const EDITORS = {
     schema: (hass, people, slots) => [
       { name: "title", selector: text },
       { name: "default_view", selector: oneOf([["month", "Month"], ["agenda", "Agenda"]]) },
-      { name: "days", selector: daysUpTo(60) },
+      { name: "days", selector: upTo(60) },
       { name: "people", selector: { select: { mode: "dropdown", multiple: true, custom_value: true, options: people } } },
       { name: "show_meals", selector: { boolean: {} } },
       { name: "meal_slots", selector: { select: { mode: "dropdown", multiple: true, custom_value: true, options: slots } } },
@@ -1747,11 +2510,40 @@ const EDITORS = {
     ],
   },
   "skylight-recipe-card": {
-    defaults: {},
-    schema: (hass) => [
+    usesChoices: true,
+    defaults: { page_size: 10 },
+    labels: { meal_slots: ["Meal types to show at first", "Leave empty to show them all."] },
+    schema: (hass, people, slots) => [
       { name: "entity", required: true, selector: pick(hass, "todo", "recipe_box") },
       { name: "meal_slot_entity", selector: pick(hass, "select", "meal_slot") },
+      { name: "page_size", selector: upTo(100) },
+      { name: "meal_slots", selector: { select: { mode: "dropdown", multiple: true, custom_value: true, options: slots } } },
       { name: "title", selector: text },
+    ],
+  },
+  "skylight-chores-card": {
+    usesChoices: true,
+    defaults: {
+      show: "both",
+      default_view: "chores",
+      days: 1,
+      show_up_for_grabs: true,
+      show_completed: true,
+      allow_editing: true,
+    },
+    labels: {
+      people: ["Whose chores and rewards to show", "Leave empty to show everyone's."],
+      days: ["Days of chores to show", "Starting today. Overdue chores are always shown."],
+    },
+    schema: (hass, people) => [
+      { name: "title", selector: text },
+      { name: "show", selector: oneOf([["both", "Chores and rewards"], ["chores", "Only chores"], ["rewards", "Only rewards"]]) },
+      { name: "default_view", selector: oneOf([["chores", "Chores"], ["rewards", "Rewards"]]) },
+      { name: "people", selector: { select: { mode: "dropdown", multiple: true, custom_value: true, options: people } } },
+      { name: "days", selector: upTo(8) },
+      { name: "show_up_for_grabs", selector: { boolean: {} } },
+      { name: "show_completed", selector: { boolean: {} } },
+      { name: "allow_editing", selector: { boolean: {} } },
     ],
   },
   "skylight-add-recipe-card": {
@@ -1769,7 +2561,7 @@ const EDITORS = {
       { name: "entity", required: true, selector: pick(hass, "calendar", "meal_plan") },
       { name: "recipe_entity", selector: pick(hass, "todo", "recipe_box") },
       { name: "meal_slot_entity", selector: pick(hass, "select", "meal_slot") },
-      { name: "days", selector: daysUpTo(14) },
+      { name: "days", selector: upTo(14) },
       { name: "title", selector: text },
     ],
   },
@@ -1909,6 +2701,10 @@ function suggestFor(type) {
     const domain = entityId.split(".")[0];
     const key = entity.translation_key;
     const make = (config) => ({ config: { type: `custom:${type}`, ...config } });
+    if (type === "skylight-chores-card") {
+      if (key === "member_rewards") return make({ default_view: "rewards" });
+      return CHORE_KEYS.includes(key) ? make({}) : null;
+    }
     if (domain === "todo" && key === "recipe_box") {
       if (type === "skylight-recipe-card") return make(recipeStub(hass, entityId));
       if (type === "skylight-add-recipe-card") return make({});
@@ -1927,6 +2723,7 @@ for (const [name, card] of [
   ["skylight-meal-plan-card", SkylightMealPlanCard],
   ["skylight-calendar-card", SkylightCalendarCard],
   ["skylight-add-recipe-card", SkylightAddRecipeCard],
+  ["skylight-chores-card", SkylightChoresCard],
 ]) {
   if (!customElements.get(name)) customElements.define(name, card);
 }
@@ -1943,7 +2740,7 @@ window.customCards.push(
     {
       type: "skylight-recipe-card",
       name: "Skylight recipes",
-      description: "Browse your recipes, each on its own page.",
+      description: "Search your recipes and filter them by meal type. Each has its own page.",
       documentationURL: `${DOCS}recipe-pages`,
     },
     {
@@ -1957,6 +2754,12 @@ window.customCards.push(
       name: "Skylight meal plan",
       description: "Plan your meals for the week.",
       documentationURL: `${DOCS}meal-planning`,
+    },
+    {
+      type: "skylight-chores-card",
+      name: "Skylight chores and rewards",
+      description: "Tick off chores, see everyone's stars and redeem rewards. Add, edit and delete them too.",
+      documentationURL: `${DOCS}the-skylight-chores-and-rewards-card`,
     },
   ].map((card) => ({ ...card, preview: true, getEntitySuggestion: suggestFor(card.type) }))
 );

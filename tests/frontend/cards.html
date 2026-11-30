@@ -23,6 +23,7 @@
 <div id="calendar"></div>
 <div id="add"></div>
 <div id="plan"></div>
+<div id="chores"></div>
 <pre id="log"></pre>
 <script>
   // Manual harness for the dashboard cards: a fake `hass` that records calls.
@@ -34,6 +35,13 @@
     { uid: "501", summary: "Tacos", status: "needs_action", description: "Family favourite\n\nIngredients:\n- 1 lb beef\n- 8 tortillas\n\nInstructions:\n1. Brown beef.\n2. Fill tortillas." },
     { uid: "502", summary: "Bagels", status: "needs_action", description: "Ingredients:\n- Bagels\n- Cream cheese" },
   ];
+  // Enough recipes for several pages. Every fifth has no meal type.
+  const types = { 501: "Dinner", 502: "Breakfast" };
+  for (let i = 1; i <= 27; i++) {
+    const id = String(510 + i);
+    recipes.push({ uid: id, summary: `Recipe ${String(i).padStart(2, "0")}`, status: "needs_action", description: "Ingredients:\n- Salt" });
+    types[id] = i % 5 ? ["Breakfast", "Lunch", "Dinner", "Old <i>type</i>"][i % 4] : null;
+  }
   // ?sidekick=no|unknown shows the add recipe card without Plus, or with no answer.
   const plus = { no: false, unknown: null, yes: true }[new URLSearchParams(location.search).get("sidekick") || "yes"];
   window.failNext = null; // set to a message to make the next action fail
@@ -59,6 +67,36 @@
     meal("1003", day(2), "Lunch", "Soup <b>& salad</b>", { note: "Line 1\r\nLine 2" }),
     meal("1004", day(3), null, "Picnic"),
   ];
+  const chore = (id, summary, date, assignee, extra = {}) => ({
+    id, summary, description: "", emoji: null, stars: null, complete: false, date, time: null,
+    assignee_id: assignee, up_for_grabs: !assignee, routine: false, recurring: /-/.test(id), ...extra,
+  });
+  window.family = {
+    members: [
+      { id: "11", name: "Alex", color: "#e53935", stars: 15, lifetime_stars: 40 },
+      { id: "12", name: "Sam", color: "#1e88e5", stars: 3, lifetime_stars: 3 },
+      { id: "15", name: "Kim", color: "red;}", stars: null, lifetime_stars: null },
+    ],
+    chores: [
+      chore("800", "Feed cat", day(0), "11", { emoji: "🐱", stars: 2, description: "Line 1\r\nLine 2" }),
+      chore(`801-${day(0)}-1400`, "Piano <b>practice</b>", day(0), "12", { time: "14:00", complete: true }),
+      chore(`801-${day(1)}-1400`, "Piano <b>practice</b>", day(1), "12", { time: "14:00" }),
+      chore("802", "Wash car", day(0), null, { stars: 5 }),
+      chore("803", "Library books", day(-2), "11"),
+      chore("804", "Tidy desk", null, "12"),
+      chore(`805-${day(0)}`, "Brush teeth", day(0), "12", { routine: true }),
+      chore("806", "Old job", day(-3), "99"),
+    ],
+    rewards: [
+      { id: "600", name: "Ice cream", description: "", emoji: "🍦", points: 10, member_id: "11", repeatable: true, redeemed_at: null },
+      { id: "601", name: "Zoo <b>trip</b>", description: "", emoji: null, points: 50, member_id: "11", repeatable: false, redeemed_at: null },
+      { id: "602", name: "Film", description: "", emoji: null, points: 1, member_id: "12", repeatable: false, redeemed_at: new Date().toISOString() },
+    ],
+  };
+  // ?chores=off and ?rewards=off show the card when a frame doesn't have them.
+  for (const key of ["chores", "rewards"]) {
+    if (new URLSearchParams(location.search).get(key) === "off") window.family[key] = null;
+  }
   const planMeal = ({ recipe, name, ...d }) => {
     const found = recipes.find((r) => r.uid === recipe || r.summary === recipe);
     return { ...d, ...(found ? { name: found.summary, recipe_id: found.uid } : name ? { name, recipe_id: null } : {}) };
@@ -94,7 +132,44 @@
       const { summary = old.summary, location = old.location, description = old.description, assignees = old.assignee_ids } = d;
       Object.assign(old, { summary, location, description, start, end, all_day: !start.includes("T"), assignee_ids: assignees });
     },
-    list_recipes: () => ({ recipes: recipes.map((r) => ({ id: r.uid, name: r.summary })), meal_slots: ["Breakfast", "Lunch", "Dinner"], sidekick_available: plus }),
+    get_chores: () => structuredClone(window.family),
+    complete_chore: (d) => {
+      const old = window.family.chores.find((c) => c.id === d.chore_id);
+      if (old.up_for_grabs && !d.undo !== Boolean(d.assignee)) throw new Error("422: category_id");
+      if (!old.up_for_grabs && d.assignee) throw new Error("422: category_id must be blank");
+      old.complete = !d.undo;
+    },
+    create_chore: (d) => {
+      for (const who of d.assignees || [null]) {
+        const { summary, start, start_time: time = null, reward_points: stars = null, emoji = null, description = "" } = d;
+        const id = String(900 + window.family.chores.length) + (d.rrule ? `-${start}` : "");
+        window.family.chores.push(chore(id, summary, start, who, { time, stars, emoji, description }));
+      }
+    },
+    update_chore: (d) => {
+      const names = { summary: "summary", description: "description", emoji: "emoji", start: "date", start_time: "time", reward_points: "stars", up_for_grabs: "up_for_grabs" };
+      const old = window.family.chores.find((c) => c.id === d.chore_id);
+      for (const [key, name] of Object.entries(names)) if (key in d) old[name] = d[key];
+      if (d.up_for_grabs) old.assignee_id = null;
+      if (d.assignees) old.assignee_id = d.assignees[0];
+    },
+    delete_chore: (d) => { window.family.chores = window.family.chores.filter((c) => c.id !== d.chore_id); },
+    create_reward: (d) => {
+      for (const who of d.assignees) {
+        const id = String(700 + window.family.rewards.length);
+        window.family.rewards.push({ description: "", emoji: null, repeatable: false, redeemed_at: null, ...d, id, member_id: who });
+      }
+    },
+    update_reward: ({ reward_id, ...d }) => Object.assign(window.family.rewards.find((r) => r.id === reward_id), d),
+    redeem_reward: (d) => {
+      const reward = window.family.rewards.find((r) => r.id === d.reward_id);
+      reward.redeemed_at = d.undo ? null : new Date().toISOString();
+      window.family.members.find((m) => m.id === reward.member_id).stars += d.undo ? reward.points : -reward.points;
+    },
+    delete_reward: (d) => { window.family.rewards = window.family.rewards.filter((r) => r.id !== d.reward_id); },
+    delete_event: (d) => { window.events = window.events.filter((e) => e.id !== d.event_id); },
+    update_recipe: (d) => { if (d.meal_slot) types[d.recipe] = d.meal_slot; },
+    list_recipes: () => ({ recipes: recipes.map((r) => ({ id: r.uid, name: r.summary, meal_slot: types[r.uid] ?? null })), meal_slots: ["Breakfast", "Lunch", "Dinner"], sidekick_available: plus }),
     import_recipe_from_url: () => ({ finished: true, created_items: [{ id: "502", type: "meal_recipe", summary: "Bagels" }] }),
     import_recipe_from_photo: () => ({ finished: false, created_items: [] }),
     generate_recipe: () => ({ finished: true, created_items: [] }),
@@ -117,7 +192,7 @@
       if (msg.type === "calendar/event/delete") window.meals = window.meals.filter((m) => m.id !== msg.uid);
       return msg.type === "todo/item/list" ? { items: recipes } : null; },
     callService: async (d, s, data, t, n, r) => { calls.push(["service", d, s, data, r]); log("service", d, s, data);
-      if (window.failNext && s !== "get_calendar" && s !== "list_recipes") { const message = window.failNext; window.failNext = null; throw new Error(message); }
+      if (window.failNext && !["get_calendar", "get_chores", "list_recipes"].includes(s)) { const message = window.failNext; window.failNext = null; throw new Error(message); }
       const response = responses[s]?.(data) ?? {};
       return r ? { response } : undefined;
     },
@@ -141,7 +216,7 @@
   p.setConfig({ entity: "calendar.family_meal_plan", recipe_entity: "todo.family_recipe_box", meal_slot_entity: "select.family_meal_slot" });
   p.hass = fakeHass;
   document.getElementById("plan").appendChild(p);
-  for (const [id, tag] of [["calendar", "skylight-calendar-card"], ["add", "skylight-add-recipe-card"]]) {
+  for (const [id, tag] of [["calendar", "skylight-calendar-card"], ["add", "skylight-add-recipe-card"], ["chores", "skylight-chores-card"]]) {
     const card = document.createElement(tag);
     card.setConfig({});
     card.hass = fakeHass;

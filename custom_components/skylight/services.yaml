@@ -125,6 +125,26 @@ update_event:
       selector:
         config_entry:
           integration: "skylight"
+delete_event:
+  fields:
+    event_id:
+      required: true
+      selector:
+        text:
+    apply_to:
+      required: false
+      selector:
+        select:
+          options:
+            - "one"
+            - "future"
+            - "all"
+          translation_key: "apply_to"
+    config_entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: "skylight"
 set_event_assignees:
   fields:
     event_id:
@@ -446,6 +466,13 @@ generate_meal_plan:
       selector:
         config_entry:
           integration: "skylight"
+get_chores:
+  fields:
+    config_entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: "skylight"
 create_chore:
   fields:
     summary:
@@ -544,6 +571,10 @@ update_chore:
       selector:
         text:
           multiple: true
+    up_for_grabs:
+      required: false
+      selector:
+        boolean:
     reward_points:
       required: false
       selector:
@@ -678,6 +709,66 @@ create_reward:
       required: false
       selector:
         boolean:
+    config_entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: "skylight"
+update_reward:
+  fields:
+    reward_id:
+      required: true
+      selector:
+        text:
+    name:
+      required: false
+      selector:
+        text:
+    points:
+      required: false
+      selector:
+        number:
+          min: 1
+          max: 10000
+          mode: "box"
+    description:
+      required: false
+      selector:
+        text:
+    emoji:
+      required: false
+      selector:
+        text:
+    repeatable:
+      required: false
+      selector:
+        boolean:
+    config_entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: "skylight"
+redeem_reward:
+  fields:
+    reward_id:
+      required: true
+      selector:
+        text:
+    undo:
+      required: false
+      selector:
+        boolean:
+    config_entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: "skylight"
+delete_reward:
+  fields:
+    reward_id:
+      required: true
+      selector:
+        text:
     config_entry_id:
       required: false
       selector:

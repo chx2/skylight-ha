@@ -298,6 +298,46 @@ plan_meal:
       selector:
         config_entry:
           integration: "skylight"
+update_meal:
+  fields:
+    meal_id:
+      required: true
+      selector:
+        text:
+    date:
+      required: false
+      selector:
+        date:
+    meal_slot:
+      required: false
+      selector:
+        text:
+    recipe:
+      required: false
+      selector:
+        text:
+    name:
+      required: false
+      selector:
+        text:
+    note:
+      required: false
+      selector:
+        text:
+    apply_to:
+      required: false
+      selector:
+        select:
+          options:
+            - "one"
+            - "future"
+            - "all"
+          translation_key: "apply_to"
+    config_entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: "skylight"
 import_recipe_from_url:
   fields:
     url:

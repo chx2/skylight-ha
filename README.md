@@ -63,7 +63,7 @@ If Skylight changes its sign-in page and direct sign-in fails, setup shows a lin
 Entity IDs below assume a frame named **Family** and a family member named **Alex**. Look up yours under **Settings → Devices & services → Skylight → your frame**.
 
 1. **Add the Skylight cards** to a dashboard. Edit the dashboard, select **Add card**, open the **By card** tab and search for "Skylight". You can also start from **By entity**: pick your Recipe Box or a Skylight calendar to see the cards that use it. Every card has a visual editor, so you don't need to write YAML:
-   - **Skylight calendar**: your family calendar, with filters for people and meals. Click an event to edit it, and choose who events are for from a dropdown.
+   - **Skylight calendar**: your family calendar, with filters for people and meals. Click an event or meal to edit it, and choose who events are for from a dropdown.
    - **Skylight recipes**: each recipe on its own page. Search, edit and plan recipes, and add their ingredients to your grocery list.
    - **Skylight add recipe**: add a recipe from a link, a photo or a description with Sidekick, or write it yourself.
    - **Skylight meal plan**: a week grid of meals you can add to and clear.
@@ -84,7 +84,7 @@ The [example dashboard](#example-dashboard) puts all of this on one page.
 
 #### The Skylight calendar card
 
-Use this card to add and edit events, including who they're for. It needs no settings. You can change these in the visual editor or in YAML:
+Use this card to add and edit events, including who they're for, and to edit planned meals. It needs no settings. You can change these in the visual editor or in YAML:
 
 ```yaml
 type: custom:skylight-calendar-card
@@ -103,11 +103,15 @@ recipes_path: /family/recipes   # the dashboard view with your recipe card
   - You can change its title, people, dates and times, location and notes, or make it repeat. Changing the start date moves the end date too.
   - For a repeating event, choose **This event only**, **This and future events** or **All events**. To change how often it repeats, use the Skylight app or `skylight.update_event`.
   - Only what you change is sent to Skylight. Events from read-only calendars, such as holiday feeds, show their details instead.
-- **Filters:** tap people to show only their events, and tap again to remove them. With nobody chosen, everyone's events are shown. **Unassigned** shows events that aren't for anyone in particular. **Meal plan** shows or hides meals, whoever you've chosen. While meals are shown, **Meals** lists your frame's categories, such as Breakfast, Lunch and Dinner, including any you've added. Choose one or more, or none to see them all. If you have more than one connected calendar, you can also show just one.
-- Each browser remembers its filters. **Clear filters** clears the people, meal category and calendar filters. Changing `people`, `show_meals` or `meal_slots` resets the saved filters.
+- **To edit a meal**, open it the same way. You can change its recipe or name, category, date and note.
+  - If the name matches a recipe in your Recipe Box, the meal is linked to it. Any other name replaces the recipe.
+  - For a repeating meal, choose **This meal only**, **This and future meals** or **All of these meals**. Only **This meal only** can move it to another day. To change how often a meal repeats or who it's for, use the Skylight app.
+  - Your meal plan and calendar cards in the same browser update straight away. On other devices they update within about 5 minutes.
+- **Filters:** on a phone or a narrow card, tap **Filters** to see them. The button shows what's chosen. Then tap people to show only their events, and tap again to remove them. With nobody chosen, everyone's events are shown. **Unassigned** shows events that aren't for anyone in particular. **Meal plan** shows or hides meals, whoever you've chosen. While meals are shown, you can also choose from your frame's categories, such as Breakfast, Lunch and Dinner, including any you've added. Choose one or more, or none to see them all. If you have more than one connected calendar, you can also show just one.
+- Each browser remembers its filters. **Clear filters** (**Clear** on narrow cards) clears the people, meal category and calendar filters. Changing `people`, `show_meals` or `meal_slots` resets the saved filters.
 - **Open recipe** appears on meals with a recipe when the recipe card is on the same view, or `recipes_path` is set.
 - To delete events, use Home Assistant's Calendar page.
-- The card refreshes every 5 minutes, and straight after you add or edit an event. Add `config_entry_id` if you have several frames.
+- The card refreshes every 5 minutes, and straight after you add or edit something. Add `config_entry_id` if you have several frames.
 
 #### Home Assistant's own calendar
 
@@ -168,6 +172,7 @@ Each event's description ends with a read-only line such as **— Assigned to: A
 - **To plan a meal from the calendar**, create an event named `<slot>: <meal>`, for example `Lunch: Leftovers`. Without a slot prefix, a timed event uses the slot whose usual time it falls in, and an all-day event goes to Dinner. If the meal name matches a recipe in your Recipe Box, the meal is linked to it.
 - `sensor.family_dinner_today` (one per slot on **your** frame, custom slots included) shows today's meal name, or `Nothing planned`. Its attributes hold the ingredients, instructions and note, which is handy for notifications and voice assistants.
 - **The meal plan card** is the quickest way to fill a week: click **+** in a slot, type a recipe or any meal name, and click **Add**.
+- **To change a planned meal**, edit it on the [calendar card](#the-skylight-calendar-card), or use `skylight.update_meal`. Its `meal_id` is the meal's `id` in `get_calendar`.
 
 ### Recipes
 
@@ -451,7 +456,7 @@ All are under `skylight.` in **Developer tools → Actions**, where each field i
 |---|---|
 | Calendar | `get_calendar`, `create_event`, `update_event`, `set_event_assignees` |
 | Recipes | `list_recipes`, `create_recipe`, `update_recipe`, `delete_recipe`, `add_recipe_to_grocery_list` |
-| Meals | `plan_meal` |
+| Meals | `plan_meal`, `update_meal` |
 | Sidekick (Plus) | `import_recipe_from_url`, `import_recipe_from_photo`, `generate_recipe`, `generate_meal_plan` |
 | Chores | `create_chore`, `update_chore`, `complete_chore`, `delete_chore` |
 | Rewards | `create_reward` |

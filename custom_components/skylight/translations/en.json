@@ -512,6 +512,44 @@
         }
       }
     },
+    "update_meal": {
+      "name": "Update meal",
+      "description": "Change a planned meal. Fields left out stay the same.",
+      "fields": {
+        "meal_id": {
+          "name": "Meal ID",
+          "description": "The planned meal's id (the id in get_calendar, or the uid in calendar.get_events)."
+        },
+        "date": {
+          "name": "Date",
+          "description": "New day. For a repeating meal, this only works when Apply to is this one."
+        },
+        "meal_slot": {
+          "name": "Meal slot",
+          "description": "Meal slot name as shown in Skylight (e.g. Dinner)."
+        },
+        "recipe": {
+          "name": "Recipe",
+          "description": "Recipe name or id. Replaces the current meal. Use this or Name."
+        },
+        "name": {
+          "name": "Name",
+          "description": "A meal that isn't in the Recipe Box. Replaces the current meal. Use this or Recipe."
+        },
+        "note": {
+          "name": "Note",
+          "description": "New note. Empty text removes it."
+        },
+        "apply_to": {
+          "name": "Apply to",
+          "description": "For repeating meals: this one, this and future, or all. Default: this one."
+        },
+        "config_entry_id": {
+          "name": "Frame",
+          "description": "Which Skylight frame to use. Only needed when several are set up."
+        }
+      }
+    },
     "import_recipe_from_url": {
       "name": "Import recipe from URL (Sidekick)",
       "description": "Sidekick reads a recipe web page and adds it to the Recipe Box. Needs Skylight Plus.",

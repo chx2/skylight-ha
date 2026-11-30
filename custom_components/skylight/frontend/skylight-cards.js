@@ -66,6 +66,15 @@ function closeRecipe() {
   else replaceRecipePage(null);
 }
 
+// Meals are on more than one card, and changing one doesn't always change an
+// entity's state. So a card that changes a meal tells the others to reload.
+const MEALS_EVENT = "skylight-meals-changed";
+
+function mealsChanged(card) {
+  recentCalendars.clear();
+  window.dispatchEvent(new CustomEvent(MEALS_EVENT, { detail: card }));
+}
+
 const esc = (s) =>
   String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
@@ -462,9 +471,10 @@ class SkylightRecipeCard extends SkylightBase {
     on("plan", () => {
       const date = $("plan-date").value;
       const slot = $("plan-slot").value;
-      this._run(`Planned for ${slot} on ${date}`, () =>
-        this._service("plan_meal", { recipe: this._selected, date, meal_slot: slot })
-      );
+      this._run(`Planned for ${slot} on ${date}`, async () => {
+        await this._service("plan_meal", { recipe: this._selected, date, meal_slot: slot });
+        mealsChanged(this);
+      });
     });
     on("save", () => {
       const lines = (id) => $(id).value.split("\n").map((s) => s.trim()).filter(Boolean);
@@ -510,6 +520,25 @@ class SkylightMealPlanCard extends SkylightBase {
     this._recipes = [];
     this._stamp = null;
     this._adding = null; // {date, slot}
+    this._loaded = false;
+    this._loadError = null;
+    this._request = 0;
+    this._onMeals = (e) => {
+      if (e.detail !== this) this._load();
+    };
+  }
+  connectedCallback() {
+    window.addEventListener(MEALS_EVENT, this._onMeals);
+    // Changes made on other devices don't always change the entity's state.
+    this._timer = setInterval(() => {
+      if (!document.hidden) this._load();
+    }, REFRESH_MS);
+    // Meals may have changed while this card was on a hidden dashboard view.
+    if (this._loaded) this._load();
+  }
+  disconnectedCallback() {
+    window.removeEventListener(MEALS_EVENT, this._onMeals);
+    clearInterval(this._timer);
   }
   static getStubConfig(hass) {
     return mealPlanStub(hass);
@@ -530,22 +559,32 @@ class SkylightMealPlanCard extends SkylightBase {
   }
   async _load() {
     if (!this._hass || !this._config) return;
+    const request = ++this._request;
     const start = this._start();
     const end = new Date(start);
     end.setDate(end.getDate() + (this._config.days || 7));
     try {
-      this._events = await this._hass.callApi(
+      const events = await this._hass.callApi(
         "GET",
         `calendars/${this._config.entity}?start=${encodeURIComponent(start.toISOString())}&end=${encodeURIComponent(end.toISOString())}`
       );
+      if (request !== this._request) return; // a newer load is on its way
+      this._events = events;
+      this._loaded = true;
       if (this._config.recipe_entity) {
         const res = await this._hass.callWS({ type: "todo/item/list", entity_id: this._config.recipe_entity });
+        if (request !== this._request) return;
         this._recipes = (res.items || []).map((i) => i.summary).sort((a, b) => a.localeCompare(b));
       }
+      this._loadError = null;
     } catch (err) {
-      this._msg = { ok: false, text: `Couldn't load meals: ${err.message || err}` };
+      if (request !== this._request) return;
+      this._loadError = `Couldn't load meals: ${err.message || err}`;
     }
     this._render();
+  }
+  _formKey() {
+    return this._adding ? `add:${this._adding.date}:${this._adding.slot}` : "browse";
   }
   _eventDate(ev) {
     const s = ev.start?.date || ev.start?.dateTime || ev.start;
@@ -582,7 +621,8 @@ class SkylightMealPlanCard extends SkylightBase {
         return `<tr class="${ds === today ? "today" : ""}"><th>${d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })}</th>${cells}</tr>`;
       })
       .join("");
-    this.shadowRoot.innerHTML = `<style>${BASE_CSS}
+    const scrolled = this.shadowRoot.querySelector(".scroll")?.scrollLeft || 0;
+    this._paint(`<style>${BASE_CSS}
       .scroll { overflow-x:auto; }
       table { border-collapse: collapse; width:100%; min-width: ${120 + cols.length * 120}px; }
       th, td { border-bottom:1px solid var(--divider-color); padding:6px; text-align:left; vertical-align: top; }
@@ -598,13 +638,15 @@ class SkylightMealPlanCard extends SkylightBase {
     <ha-card>
       <div class="row"><h2 style="flex:1">${esc(this._config.title || "Meal plan")}</h2>
         <button class="flat" id="prev">‹</button><button class="flat" id="now">Today</button><button class="flat" id="next">›</button></div>
-      ${this._message()}
+      ${this._message()}${this._loadError ? `<div class="error" role="alert">${esc(this._loadError)}</div>` : ""}
       <div class="scroll"><table>
         <thead><tr><th></th>${cols.map((s) => `<th>${esc(s || "Meals")}</th>`).join("")}</tr></thead>
         <tbody>${rows}</tbody>
       </table></div>
       ${slots.length ? "" : `<p class="muted">Set meal_slot_entity to add meals from this card.</p>`}
-    </ha-card>`;
+    </ha-card>`);
+    // On a phone the table scrolls sideways, and a refresh shouldn't move it.
+    if (scrolled) this.shadowRoot.querySelector(".scroll").scrollLeft = scrolled;
     this._bind();
   }
   _addForm() {
@@ -640,13 +682,17 @@ class SkylightMealPlanCard extends SkylightBase {
       this._run(null, async () => {
         await this._service("plan_meal", { date, meal_slot: slot, ...(isRecipe ? { recipe: name } : { name }) });
         this._adding = null;
+        mealsChanged(this);
       });
     });
     this.shadowRoot.querySelectorAll("a.x").forEach((a) =>
       a.addEventListener("click", () => {
         const msg = { type: "calendar/event/delete", entity_id: this._config.entity, uid: a.dataset.uid };
         if (a.dataset.rid) msg.recurrence_id = a.dataset.rid;
-        this._run(null, () => this._hass.callWS(msg));
+        this._run(null, async () => {
+          await this._hass.callWS(msg);
+          mealsChanged(this);
+        });
       })
     );
   }
@@ -673,13 +719,25 @@ const APPLY_TO = [
   ["future", "This and future events"],
   ["all", "All events"],
 ];
+const MEAL_APPLY_TO = [
+  ["one", "This meal only"],
+  ["future", "This and future meals"],
+  ["all", "All of these meals"],
+];
+
+// Text boxes change line breaks, so forms start with them changed the same way.
+// Otherwise they'd look like edits.
+const oneLine = (text) => String(text || "").replace(/\s*[\r\n]+\s*/g, ", ").trim();
 
 class SkylightCalendarCard extends SkylightBase {
   static needsEntity = false;
   constructor() {
     super();
-    this._mode = "browse"; // browse | form
-    this._editing = null; // the event being edited, as it was when the form opened; null when adding
+    this._mode = "browse"; // browse | form | meal
+    this._editing = null; // the event or meal being edited, as it was when the form opened; null when adding
+    this._recipes = null; // the request for the recipes, sent when a meal is opened
+    this._recipeNames = [];
+    this._filtersOpen = false; // only for narrow cards; wide ones always show the filters
     this._view = "month"; // month | agenda
     this._data = null;
     this._loadError = null;
@@ -687,6 +745,10 @@ class SkylightCalendarCard extends SkylightBase {
     this._cursor = null; // first day of the month or agenda being shown
     this._day = null; // selected day
     this._filters = { people: [], meals: true, slots: [], calendar: "" };
+    // mealsChanged() cleared the saved data, so several calendar cards can share one request.
+    this._onMeals = (e) => {
+      if (e.detail !== this) this._load(true);
+    };
   }
   static getStubConfig() {
     return {};
@@ -745,9 +807,11 @@ class SkylightCalendarCard extends SkylightBase {
     this._timer = setInterval(() => {
       if (!document.hidden) this._load();
     }, REFRESH_MS);
+    window.addEventListener(MEALS_EVENT, this._onMeals);
     if (this._hass && this._data) this._load();
   }
   disconnectedCallback() {
+    window.removeEventListener(MEALS_EVENT, this._onMeals);
     clearInterval(this._timer);
   }
   set hass(hass) {
@@ -870,19 +934,22 @@ class SkylightCalendarCard extends SkylightBase {
     }
     if (this._filters.meals) {
       const slots = this._slotFilter();
-      for (const meal of this._data.meals) if (!slots.length || slots.includes(meal.slot)) put(meal.date, { meal, day: meal.date, sort: "~" });
+      for (const [index, meal] of this._data.meals.entries()) {
+        if (!slots.length || slots.includes(meal.slot)) put(meal.date, { meal, index, day: meal.date, sort: "~" });
+      }
     }
     Object.values(days).forEach((list) => list.sort((a, b) => (a.sort < b.sort ? -1 : a.sort > b.sort ? 1 : 0)));
     return days;
   }
   _formKey() {
-    return this._mode === "form" ? `form:${this._formId || 0}` : `browse:${this._view}`;
+    return this._mode === "browse" ? `browse:${this._view}` : `form:${this._formId || 0}`;
   }
   _render() {
     if (!this._config) return;
     let body;
     if (!this._data) body = this._loadError ? "" : `<p class="muted">Loading…</p>`;
     else if (this._mode === "form") body = this._formHtml();
+    else if (this._mode === "meal") body = this._mealFormHtml();
     else body = this._browseHtml();
     const error = this._loadError
       ? `<div class="error" role="alert">${esc(this._loadError)}</div><button class="flat" id="retry">Try again</button>`
@@ -890,7 +957,10 @@ class SkylightCalendarCard extends SkylightBase {
     this._paint(`<style>${BASE_CSS}
       ha-card { container-type: inline-size; }
       .grow { flex:1; min-width: 120px; }
-      .filters { margin: 12px 0; }
+      .filters, .filter-panel, .filter-group { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+      .filters { margin:12px 0; }
+      .filter-panel { gap:8px 16px; }
+      #filters-toggle, .filter-name { display:none; }
       .chip { display:inline-flex; align-items:center; gap:6px; background:transparent; color:var(--primary-text-color); border:1px solid var(--divider-color); }
       .chip[aria-pressed="true"] { background:var(--secondary-background-color); border-color:var(--primary-color); font-weight:500; }
       .dot { width:10px; height:10px; border-radius:50%; background:var(--c, var(--primary-color)); flex:none; }
@@ -920,6 +990,18 @@ class SkylightCalendarCard extends SkylightBase {
       .check input { min-height:0; width:18px; height:18px; margin:0; }
       [hidden] { display:none !important; }
       @container (max-width: 520px) {
+        #filters-toggle { display:flex; flex:1 1 0; min-width:0; align-items:center; gap:8px; min-height:44px; border-radius:8px;
+          text-align:left; color:var(--primary-text-color); }
+        #filters-toggle .showing { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+        #clear { min-height:44px; border-radius:8px; }
+        #clear .long { display:none; }
+        /* Clear filters stays beside the button, above the open filters. */
+        .filter-panel { display:none; order:1; flex:0 0 100%; box-sizing:border-box; padding:4px 12px 12px;
+          border:1px solid var(--divider-color); border-radius:8px; }
+        .filter-panel.open { display:block; }
+        .filter-group { display:grid; grid-template-columns:repeat(auto-fill, minmax(120px, 1fr)); margin-top:12px; }
+        .filter-group .filter-name, .filter-group select { display:block; grid-column:1 / -1; }
+        .filter-group .chip, .filter-group select { min-height:44px; min-width:0; border-radius:8px; text-align:left; overflow-wrap:anywhere; }
         .day { min-height:52px; }
         .pills { flex-direction:row; flex-wrap:wrap; }
         .pill { width:8px; height:8px; padding:0; border:0; border-radius:50%; background:var(--c, var(--primary-color)); font-size:0;
@@ -931,13 +1013,29 @@ class SkylightCalendarCard extends SkylightBase {
   }
   _headerHtml() {
     const title = esc(this._config.title || "Calendar");
-    if (this._mode === "form") return `<h2>${title}</h2>`;
+    if (this._mode !== "browse") return `<h2>${title}</h2>`;
     const month = this._cursor ? this._label(this._cursor, { month: "long", year: "numeric" }) : "";
     return `<div class="row"><h2 class="grow">${title} <span class="muted">${esc(month)}</span></h2>
       <button class="flat" id="prev" aria-label="Earlier">‹</button><button class="flat" id="today">Today</button>
       <button class="flat" id="next" aria-label="Later">›</button>
       <button class="flat" id="view">${this._view === "month" ? "Agenda" : "Month"}</button>
       <button id="add" ${this._data ? "" : "disabled"}>Add event</button></div>`;
+  }
+  // What the filters are set to, for when they're folded away.
+  _filterSummary() {
+    const people = this._people();
+    const names = this._data.members.filter((m) => people.includes(m.id)).map((m) => m.name);
+    if (people.includes("none")) names.push("Unassigned");
+    const calendar = this._calendarFilter();
+    return (
+      [
+        names.join(", "),
+        this._filters.meals ? this._slotFilter().join(", ") : "No meals",
+        this._data.calendars.find((c) => c.id === calendar)?.name,
+      ]
+        .filter(Boolean)
+        .join(" · ") || "Showing everything"
+    );
   }
   _browseHtml() {
     const people = this._people();
@@ -946,28 +1044,35 @@ class SkylightCalendarCard extends SkylightBase {
     const chip = (id, label, color) =>
       `<button class="chip" id="person-${esc(id)}" data-person="${esc(id)}" aria-pressed="${people.includes(id)}">
         <span class="dot" style="--c:${safeColor(color)}"></span>${esc(label)}</button>`;
-    const filters = `<div class="row filters" role="group" aria-label="Filters">
-      ${this._data.members.map((m) => chip(m.id, m.name, m.color)).join("")}
-      ${chip("none", "Unassigned", null)}
-      <button class="chip" id="meals" aria-pressed="${this._filters.meals}">🍽 Meal plan</button>
-      ${
-        this._data.calendars.length > 1
-          ? `<select id="calendar" data-live aria-label="Calendar"><option value="">All calendars</option>${this._data.calendars
-              .map((c) => `<option value="${esc(c.id)}" ${c.id === calendar ? "selected" : ""}>${esc(c.name)}</option>`)
-              .join("")}</select>`
-          : ""
-      }
-      ${people.length || calendar || slots.length ? `<button class="flat" id="clear">Clear filters</button>` : ""}
-    </div>${
+    const group = (name, html) =>
+      `<div class="filter-group" role="group" aria-label="${name}"><span class="filter-name muted">${name}</span>${html}</div>`;
+    const slotChips =
       this._filters.meals && this._slots().length > 1
-        ? `<div class="row filters" role="group" aria-label="Meals to show"><span class="muted">Meals:</span>${this._slots()
+        ? this._slots()
             .map(
               (slot, i) =>
                 `<button class="chip" id="slot-${i}" data-slot="${esc(slot)}" aria-pressed="${slots.includes(slot)}">${esc(slot)}</button>`
             )
-            .join("")}</div>`
-        : ""
-    }`;
+            .join("")
+        : "";
+    const calendars = this._data.calendars
+      .map((c) => `<option value="${esc(c.id)}" ${c.id === calendar ? "selected" : ""}>${esc(c.name)}</option>`)
+      .join("");
+    const open = this._filtersOpen;
+    const filters = `<div class="filters">
+      <button class="flat" id="filters-toggle" aria-expanded="${open}" aria-controls="filter-panel"><strong>Filters</strong>
+        <span class="showing muted">${esc(this._filterSummary())}</span><span aria-hidden="true">${open ? "▴" : "▾"}</span></button>
+      <div class="filter-panel ${open ? "open" : ""}" id="filter-panel" role="group" aria-label="Filters">
+        ${group("People", this._data.members.map((m) => chip(m.id, m.name, m.color)).join("") + chip("none", "Unassigned", null))}
+        ${group("Meals", `<button class="chip" id="meals" aria-pressed="${this._filters.meals}">🍽 Meal plan</button>${slotChips}`)}
+        ${
+          this._data.calendars.length > 1
+            ? group("Calendar", `<select id="calendar" data-live aria-label="Calendar"><option value="">All calendars</option>${calendars}</select>`)
+            : ""
+        }
+      </div>
+      ${people.length || calendar || slots.length ? `<button class="flat" id="clear" aria-label="Clear filters">Clear<span class="long"> filters</span></button>` : ""}
+    </div>`;
     const items = this._itemsByDay();
     if (this._view === "month") return filters + this._monthHtml(items) + this._dayHtml(this._day, items[this._day] || []);
     const days = Object.keys(items).sort();
@@ -987,7 +1092,7 @@ class SkylightCalendarCard extends SkylightBase {
       const pills = list
         .slice(0, 3)
         .map((it) => {
-          const action = this._canEdit(it) ? `data-edit="${it.index}"` : `data-open="${esc(this._itemId(it))}"`;
+          const action = this._canEdit(it) ? this._editAttrs(it) : `data-open="${esc(this._itemId(it))}"`;
           return `<span class="pill" ${action} style="--c:${this._itemColor(it)}">${esc(this._itemTitle(it))}</span>`;
         })
         .join("");
@@ -1006,8 +1111,11 @@ class SkylightCalendarCard extends SkylightBase {
     return item.meal ? `item-${item.meal.id}` : `item-${item.event.id}-${item.day}`;
   }
   _canEdit(item) {
-    // Events can be edited unless Skylight says they can't.
-    return !!item.event && item.event.editable !== false;
+    // Meals can be edited, and so can events unless Skylight says they can't.
+    return !!item.meal || item.event.editable !== false;
+  }
+  _editAttrs(item) {
+    return `data-edit="${item.index}" data-kind="${item.meal ? "meal" : "event"}"`;
   }
   _itemColor(item) {
     return item.meal ? "var(--warning-color, #ffa600)" : safeColor(item.members[0]?.color);
@@ -1020,10 +1128,13 @@ class SkylightCalendarCard extends SkylightBase {
           item.meal.recipe_id && canOpenRecipe(this._config.recipes_path)
             ? `<button class="flat" data-recipe="${esc(item.meal.recipe_id)}">Open recipe</button>`
             : "";
+        const details = [
+          item.meal.note ? `<div>${esc(item.meal.note)}</div>` : "",
+          item.meal.recurring ? `<div><span class="muted">Repeats:</span> Yes</div>` : "",
+          `<div class="row" style="margin-top:8px"><button class="flat" ${this._editAttrs(item)} aria-label="${esc(`Edit ${item.meal.name}`)}">Edit</button>${open}</div>`,
+        ].join("");
         return `<details class="item" id="${esc(this._itemId(item))}"><summary><span class="dot" style="--c:${this._itemColor(item)}"></span>
-          <span class="when muted">Meal</span>${title}</summary><div class="more">${item.meal.note ? `${esc(item.meal.note)}<br>` : ""}${
-            open || (item.meal.note ? "" : `<span class="muted">No note</span>`)
-          }</div></details>`;
+          <span class="when muted">Meal</span>${title}</summary><div class="more">${details}</div></details>`;
       }
       const { event, members } = item;
       const started = event.start.slice(0, 10) < day;
@@ -1043,7 +1154,7 @@ class SkylightCalendarCard extends SkylightBase {
         line("Repeats", event.recurring ? "Yes" : ""),
         line("Notes", event.description),
         this._canEdit(item)
-          ? `<button class="flat" style="margin-top:8px" data-edit="${item.index}" aria-label="${esc(`Edit ${event.summary}`)}">Edit</button>`
+          ? `<button class="flat" style="margin-top:8px" ${this._editAttrs(item)} aria-label="${esc(`Edit ${event.summary}`)}">Edit</button>`
           : `<div class="muted">This event can't be edited here.</div>`,
       ].join("");
       return `<details class="item" id="${esc(this._itemId(item))}"><summary><span class="dot" style="--c:${this._itemColor(item)}"></span>
@@ -1062,6 +1173,62 @@ class SkylightCalendarCard extends SkylightBase {
     this._render();
     this.shadowRoot.getElementById("e-title")?.focus();
   }
+  _openMealForm(meal) {
+    this._mode = "meal";
+    this._editing = meal;
+    this._formId = (this._formId || 0) + 1;
+    this._msg = null;
+    this._render();
+    this.shadowRoot.getElementById("m-name")?.focus();
+    this._loadRecipes()
+      .then((recipes) => {
+        this._recipeNames = [...new Set(recipes.map((r) => r.name))];
+        if (this._mode === "meal") this._render();
+      })
+      .catch(() => {}); // only the suggestions are missing, and saving tries again
+  }
+  // Home Assistant already has the recipes, so this doesn't send a request to Skylight.
+  _loadRecipes() {
+    this._recipes = this._service("list_recipes", {}, true).then((res) => res.response.recipes);
+    return this._recipes;
+  }
+  _mealStart() {
+    const meal = this._editing;
+    return {
+      name: oneLine(meal.name),
+      slot: meal.slot || "",
+      date: meal.date,
+      note: String(meal.note || "").replace(/\r\n?/g, "\n").trim(),
+    };
+  }
+  _mealFormHtml() {
+    const meal = this._editing;
+    const from = this._mealStart();
+    const options = (list, chosen) =>
+      list.map(([v, l]) => `<option value="${esc(v)}" ${v === chosen ? "selected" : ""}>${esc(l)}</option>`).join("");
+    // The meal's own category might be turned off in Skylight, or unknown.
+    const slots = this._slots().map((slot) => [slot, slot]);
+    if (!this._slots().includes(from.slot)) slots.unshift([from.slot, from.slot || "Not set"]);
+    const open =
+      meal.recipe_id && canOpenRecipe(this._config.recipes_path)
+        ? `<button type="button" class="flat" data-recipe="${esc(meal.recipe_id)}">Open recipe</button>`
+        : "";
+    return `<form id="meal-form">
+      <div class="row"><button type="button" class="flat" id="cancel" ${this._busy ? "disabled" : ""}>← Back</button><strong>Edit meal</strong></div>
+      ${
+        meal.recurring
+          ? `<label class="field" for="m-apply">This meal repeats. Change:</label><select class="wide" id="m-apply">${options(MEAL_APPLY_TO, "one")}</select>`
+          : ""
+      }
+      <label class="field" for="m-name">Recipe or meal name</label><input class="wide" id="m-name" list="m-recipes" value="${esc(from.name)}" required>
+      <datalist id="m-recipes">${this._recipeNames.map((name) => `<option value="${esc(name)}"></option>`).join("")}</datalist>
+      <label class="field" for="m-slot">Meal category</label><select class="wide" id="m-slot">${options(slots, from.slot)}</select>
+      <label class="field" for="m-date">Date</label><input class="wide" type="date" id="m-date" value="${esc(from.date)}" required>
+      <p class="muted" id="m-date-help" hidden>To move a meal to another day, choose This meal only.</p>
+      <label class="field" for="m-note">Note</label><textarea id="m-note">${esc(from.note)}</textarea>
+      <div class="row" style="margin-top:12px"><button type="submit" ${this._busy ? "disabled" : ""}>${this._busy ? "Saving…" : "Save"}</button>${open}</div>
+    </form>`;
+  }
   // What the form starts with. When editing, anything still the same isn't sent.
   _formStart() {
     const event = this._editing;
@@ -1070,8 +1237,6 @@ class SkylightCalendarCard extends SkylightBase {
       const people = this._people().filter((id) => id !== "none");
       return { title: "", allDay: false, start: day, startTime: "09:00", end: day, endTime: "10:00", location: "", notes: "", people };
     }
-    // Text boxes change line breaks, so do the same here. Otherwise they'd look like edits.
-    const oneLine = (text) => String(text || "").replace(/\s*[\r\n]+\s*/g, ", ").trim();
     return {
       title: oneLine(event.summary),
       allDay: event.all_day,
@@ -1181,17 +1346,25 @@ class SkylightCalendarCard extends SkylightBase {
       this._filters.calendar = e.target.value;
       this._saveFilters();
     });
+    on("filters-toggle", () => {
+      this._filtersOpen = !this._filtersOpen;
+      this._render();
+    });
     on("clear", () => {
       this._filters.people = [];
       this._filters.slots = [];
       this._filters.calendar = "";
       this._saveFilters();
     });
+    const edit = (el) => {
+      if (el.dataset.kind === "meal") this._openMealForm(this._data.meals[el.dataset.edit]);
+      else this._openForm(this._data.events[el.dataset.edit]);
+    };
     all("[data-day]", (el, e) => {
       this._day = el.dataset.day;
-      // Clicking an event's name goes straight to it. With a keyboard, use the list below.
+      // Clicking an event's or meal's name goes straight to it. With a keyboard, use the list below.
       const pill = e.target.closest(".pill");
-      if (pill?.dataset.edit) return this._openForm(this._data.events[pill.dataset.edit]);
+      if (pill?.dataset.edit) return edit(pill);
       this._render();
       const item = pill && $(pill.dataset.open);
       if (item) {
@@ -1199,9 +1372,71 @@ class SkylightCalendarCard extends SkylightBase {
         item.scrollIntoView({ block: "nearest" });
       }
     });
-    all("button[data-edit]", (el) => this._openForm(this._data.events[el.dataset.edit]));
+    all("button[data-edit]", edit);
     all("[data-recipe]", (el) => openRecipe(el.dataset.recipe, this._config.recipes_path));
+    on("cancel", () => {
+      this._mode = "browse";
+      this._msg = null;
+      this._render();
+    });
     this._bindForm($);
+    this._bindMealForm($);
+  }
+  // Show a day, turning the page only if it's on another one.
+  _goTo(day) {
+    this._day = day;
+    const { start, days } = this._range();
+    if (day < start || day >= addDays(start, days)) this._cursor = day;
+  }
+  _bindMealForm($) {
+    const form = $("meal-form");
+    if (!form) return;
+    const meal = this._editing;
+    const from = this._mealStart();
+    const sync = () => {
+      const several = meal.recurring && $("m-apply").value !== "one";
+      if (several) $("m-date").value = from.date;
+      $("m-date").disabled = several;
+      $("m-date-help").hidden = !several;
+    };
+    sync();
+    $("m-apply")?.addEventListener("change", sync);
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      if (this._busy) return;
+      const [name, slot, date, note] = ["m-name", "m-slot", "m-date", "m-note"].map((id) => $(id).value.trim());
+      if (!name) {
+        this._msg = { ok: false, text: "Give the meal a name" };
+        return this._render();
+      }
+      const data = {};
+      if (slot !== from.slot) data.meal_slot = slot;
+      if (date !== from.date) data.date = date;
+      // Empty text removes the note.
+      if (note !== from.note) data.note = note;
+      const renamed = name !== from.name;
+      if (!renamed && !Object.keys(data).length) {
+        this._mode = "browse";
+        this._msg = { ok: true, text: "Nothing was changed" };
+        return this._render();
+      }
+      data.meal_id = meal.id;
+      if (meal.recurring) data.apply_to = $("m-apply").value;
+      return this._run(`Saved "${name}"`, async () => {
+        if (renamed) {
+          // Without the list of recipes, a recipe's name would be saved as plain text.
+          const recipes = await this._recipes.catch(() => this._loadRecipes());
+          const matches = recipes.filter((r) => r.name.trim().toLowerCase() === name.toLowerCase());
+          const recipe = matches.find((r) => r.id === meal.recipe_id) || matches[0];
+          if (recipe) data.recipe = recipe.id;
+          else data.name = name;
+        }
+        await this._service("update_meal", data);
+        this._mode = "browse";
+        if (date !== from.date) this._goTo(date);
+        mealsChanged(this);
+      });
+    });
   }
   _bindForm($) {
     const form = $("form");
@@ -1222,11 +1457,6 @@ class SkylightCalendarCard extends SkylightBase {
         $("e-end").value = addDays(end, Math.round((Date.parse(start) - Date.parse(lastStart)) / 86400000));
       } else if (end < start) $("e-end").value = start;
       if (start) lastStart = start;
-    });
-    $("cancel").addEventListener("click", () => {
-      this._mode = "browse";
-      this._msg = null;
-      this._render();
     });
     form.addEventListener("submit", (e) => {
       e.preventDefault();
@@ -1286,11 +1516,7 @@ class SkylightCalendarCard extends SkylightBase {
       return this._run(`Saved "${title}"`, async () => {
         await this._service("update_event", data);
         this._mode = "browse";
-        if (start === from.start) return;
-        // Follow the event to its new day, turning the page only if it's on another one.
-        this._day = start;
-        const { start: first, days } = this._range();
-        if (start < first || start >= addDays(first, days)) this._cursor = start;
+        if (start !== from.start) this._goTo(start);
       });
     });
   }

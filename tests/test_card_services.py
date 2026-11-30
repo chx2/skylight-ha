@@ -10,6 +10,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.util import dt as dt_util
 import pytest
+import voluptuous as vol
 
 from custom_components.skylight.const import DOMAIN
 from custom_components.skylight.models import parse_events, parse_plus_access, parse_source_calendars
@@ -51,6 +52,7 @@ async def test_get_calendar(hass: HomeAssistant, aioclient_mock, setup_integrati
     assert events["Dentist"]["editable"] is True and events["Soccer"]["editable"] is True
     meals = [m for m in resp["meals"] if m["date"] == today.isoformat()]
     assert {(m["slot"], m["name"]) for m in meals} == {("Dinner", "Tacos"), ("Breakfast", "Cereal")}
+    assert {m["name"]: m["recurring"] for m in meals} == {"Tacos": False, "Cereal": True}
     # Inside the polled window, so nothing new was requested.
     assert len(calls(aioclient_mock, "GET", "/calendar_events")) == before
 
@@ -295,6 +297,155 @@ def test_event_editable(event_editable: bool | None, source_editable: bool | Non
         {"data": [{"id": "300", "attributes": attrs(source_editable, source_id="cal")}]}
     )
     assert _event_dict(events[0], sources)["editable"] is expected
+
+
+# ── update_meal ─────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("fields", "expected"),
+    [
+        ({"note": ""}, {"note": ""}),
+        ({"date": "2026-12-05"}, {"date": "2026-12-05"}),
+        ({"meal_slot": "lunch"}, {"meal_category_id": p.LUNCH}),
+        # A meal has a recipe or a name, never both.
+        ({"recipe": "bagels"}, {"meal_recipe_id": p.RECIPE_BAGELS, "summary": ""}),
+        ({"recipe": p.RECIPE_BAGELS}, {"meal_recipe_id": p.RECIPE_BAGELS, "summary": ""}),
+        ({"name": "Leftovers"}, {"meal_recipe_id": None, "summary": "Leftovers"}),
+    ],
+)
+async def test_update_meal_sends_only_changes(
+    hass: HomeAssistant, aioclient_mock, setup_integration, fields: dict, expected: dict
+) -> None:
+    today = dt_util.now().date().isoformat()
+    path = f"/meals/sittings/1001/instances/{today}"
+    aioclient_mock.patch(f"{p.FRAME}{path}", json={})
+    await _call(hass, "update_meal", {"meal_id": f"1001_{today}", **fields}, response=False)
+    request = calls(aioclient_mock, "PATCH", path)[0]
+    assert request[2] == expected
+    assert "apply_to" not in request[1].query
+
+
+async def test_meal_changes_refresh_every_time(
+    hass: HomeAssistant, aioclient_mock, setup_integration
+) -> None:
+    """Including a second change straight after, so the cards don't reload old data."""
+    today = dt_util.now().date().isoformat()
+    aioclient_mock.patch(f"{p.FRAME}/meals/sittings/1001/instances/{today}", json={})
+    aioclient_mock.post(f"{p.FRAME}/meals/sittings", json={})
+    before = len(calls(aioclient_mock, "GET", "/meals/sittings"))
+    for count, note in enumerate(("One", "Two"), start=1):
+        await _call(hass, "update_meal", {"meal_id": f"1001_{today}", "note": note}, response=False)
+        assert len(calls(aioclient_mock, "GET", "/meals/sittings")) == before + count
+    for count in (3, 4):
+        plan = {"date": today, "meal_slot": "Lunch", "name": "Soup"}
+        await _call(hass, "plan_meal", plan, response=False)
+        assert len(calls(aioclient_mock, "GET", "/meals/sittings")) == before + count
+
+
+async def test_update_meal_shows_on_meal_plan_calendar(
+    hass: HomeAssistant, aioclient_mock, setup_integration
+) -> None:
+    today = dt_util.now().date()
+    changed = p.meal_sittings(today)
+    changed["data"][0]["attributes"]["summary"] = "Leftovers"
+    changed["data"][0]["relationships"]["meal_recipe"]["data"] = None
+    # The first matching mock wins, so start again with the changed meals.
+    aioclient_mock.clear_requests()
+    aioclient_mock.patch(f"{p.FRAME}/meals/sittings/1001/instances/{today}", json={})
+    aioclient_mock.get(f"{p.FRAME}/meals/sittings", json=changed)
+    p.register_all(aioclient_mock, today)
+    await _call(hass, "update_meal", {"meal_id": f"1001_{today}", "name": "Leftovers"}, response=False)
+    start = dt_util.start_of_local_day()
+    resp = await hass.services.async_call(
+        "calendar",
+        "get_events",
+        {"start_date_time": start, "end_date_time": start + timedelta(days=1)},
+        target={"entity_id": "calendar.family_meal_plan"},
+        blocking=True,
+        return_response=True,
+    )
+    summaries = {e["summary"] for e in resp["calendar.family_meal_plan"]["events"]}
+    assert "Dinner: Leftovers" in summaries and "Dinner: Tacos" not in summaries
+
+
+@pytest.mark.parametrize(
+    ("fields", "expected"),
+    [
+        ({"name": "Toast"}, "one"),
+        ({"date": "2026-12-05"}, "one"),
+        ({"name": "Toast", "apply_to": "future"}, "future"),
+        ({"name": "Toast", "apply_to": "all"}, "all"),
+    ],
+)
+async def test_update_repeating_meal_scope(
+    hass: HomeAssistant, aioclient_mock, setup_integration, fields: dict, expected: str
+) -> None:
+    today = dt_util.now().date().isoformat()
+    path = f"/meals/sittings/1002/instances/{today}"
+    aioclient_mock.patch(f"{p.FRAME}{path}", json={})
+    await _call(hass, "update_meal", {"meal_id": f"1002_{today}", **fields}, response=False)
+    assert calls(aioclient_mock, "PATCH", path)[0][1].query["apply_to"] == expected
+
+
+async def test_update_meal_outside_the_polled_window(
+    hass: HomeAssistant, aioclient_mock, setup_integration
+) -> None:
+    """The calendar card can show these, so whether they repeat is looked up."""
+    day = (dt_util.now().date() + timedelta(days=200)).isoformat()
+    later = p.meal_sittings(dt_util.now().date() + timedelta(days=200))
+    later["data"][1]["id"] = "3002"
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(f"{p.FRAME}/meals/sittings", json=later)
+    path = f"/meals/sittings/3002/instances/{day}"
+    aioclient_mock.patch(f"{p.FRAME}{path}", json={})
+    p.register_all(aioclient_mock, dt_util.now().date())
+    await _call(hass, "update_meal", {"meal_id": f"3002_{day}", "name": "Toast"}, response=False)
+    lookup = calls(aioclient_mock, "GET", "/meals/sittings")[0][1].query
+    assert (lookup["date_min"], lookup["date_max"]) == (day, day)
+    assert calls(aioclient_mock, "PATCH", path)[0][1].query["apply_to"] == "one"
+
+
+@pytest.mark.parametrize(
+    ("meal_id", "fields", "message"),
+    [
+        ("1001_{today}", {}, "at least one thing"),
+        ("1001_{today}", {"meal_slot": "Brunch"}, "Unknown meal slot"),
+        ("1001_{today}", {"recipe": "Nothing"}, "No recipe"),
+        ("1002_{today}", {"date": "2026-12-05", "apply_to": "all"}, "set apply_to to one"),
+        ("1002_{today}", {"date": "2026-12-05", "apply_to": "future"}, "set apply_to to one"),
+        ("1001", {"name": "X"}, "Not a planned meal's id"),
+        ("1001_soon", {"name": "X"}, "Not a planned meal's id"),
+        ("9999_{today}", {"name": "X"}, "no planned meal"),
+    ],
+)
+async def test_update_meal_rejects_bad_input(
+    hass: HomeAssistant, aioclient_mock, setup_integration, meal_id: str, fields: dict, message: str
+) -> None:
+    meal_id = meal_id.format(today=dt_util.now().date().isoformat())
+    with pytest.raises(ServiceValidationError, match=message):
+        await _call(hass, "update_meal", {"meal_id": meal_id, **fields}, response=False)
+    assert not [c for c in aioclient_mock.mock_calls if c[0].upper() == "PATCH"]
+
+
+async def test_update_meal_takes_a_recipe_or_a_name(hass: HomeAssistant, setup_integration) -> None:
+    with pytest.raises(vol.Invalid):
+        await _call(
+            hass,
+            "update_meal",
+            {"meal_id": "1001_2026-12-05", "recipe": "Tacos", "name": "X"},
+            response=False,
+        )
+
+
+async def test_update_meal_reports_skylight_errors(
+    hass: HomeAssistant, aioclient_mock, setup_integration
+) -> None:
+    today = dt_util.now().date().isoformat()
+    path = f"/meals/sittings/1001/instances/{today}"
+    aioclient_mock.patch(f"{p.FRAME}{path}", status=422, json={"errors": ["no"]})
+    with pytest.raises(HomeAssistantError, match="couldn't update the meal"):
+        await _call(hass, "update_meal", {"meal_id": f"1001_{today}", "name": "X"}, response=False)
 
 
 # ── Sidekick status ─────────────────────────────────────────────────────

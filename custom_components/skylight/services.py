@@ -23,7 +23,7 @@ from homeassistant.util import dt as dt_util
 import voluptuous as vol
 
 from .api import SkylightError
-from .calendar import ha_to_skylight
+from .calendar import ha_to_skylight, split_meal_id
 from .chore_ids import split_chore_uid
 from .const import (
     APPLY_TO_ALL,
@@ -245,6 +245,7 @@ async def _meals_between(rt: SkylightRuntime, start: date, end: date) -> list[di
                 "name": sitting.title(recipes),
                 "recipe_id": sitting.recipe_id,
                 "note": sitting.note,
+                "recurring": sitting.recurring,
             }
             for day in sitting.instances
             if start.isoformat() <= day < end.isoformat()
@@ -504,7 +505,56 @@ async def _plan_meal(hass: HomeAssistant, call: ServiceCall) -> None:
             profile_ids=_members(rt, call.data["assignees"]) if call.data.get("assignees") else None,
         ),
     )
-    await rt.meals.async_request_refresh()
+    # Not async_request_refresh: its cooldown could let the cards reload old data.
+    await rt.meals.async_refresh()
+
+
+async def _find_sitting(rt: SkylightRuntime, sitting_id: str, day: str) -> MealSitting:
+    data = rt.meals.data
+    sittings = data.sittings if data else []
+    if all(s.id != sitting_id for s in sittings):
+        # The calendar card can show meals outside the polled window. Unlike an
+        # event's, a meal's id doesn't say whether it repeats, so look it up.
+        sittings, _ = parse_meal_sittings(
+            await _guard("load the meal", rt.api.get_meal_sittings(rt.frame_id, day, day))
+        )
+    sitting = next((s for s in sittings if s.id == sitting_id), None)
+    if sitting is None:
+        raise ServiceValidationError(f"There's no planned meal with the id {sitting_id}_{day}")
+    return sitting
+
+
+async def _update_meal(hass: HomeAssistant, call: ServiceCall) -> None:
+    """Change the given fields of a planned meal and leave the rest alone.
+
+    Unverified: the request follows Skylight's web app and hasn't been seen
+    working live. That includes Skylight keeping the fields left out.
+    """
+    rt = _entry_runtime(hass, call)
+    d = call.data
+    sitting_id, day = split_meal_id(d["meal_id"])
+    body: dict[str, Any] = {}
+    if "date" in d:
+        body["date"] = d["date"].isoformat()
+    if "meal_slot" in d:
+        body["meal_category_id"] = _slot(rt, d["meal_slot"]).id
+    # A meal has a recipe or a name, so setting one clears the other.
+    if "recipe" in d:
+        body.update(meal_recipe_id=_recipe(rt, d["recipe"]).id, summary="")
+    elif "name" in d:
+        body.update(meal_recipe_id=None, summary=d["name"])
+    if "note" in d:
+        body["note"] = d["note"]
+    if not body:
+        raise ServiceValidationError("Give at least one thing to change")
+    sitting = await _find_sitting(rt, sitting_id, day)
+    apply_to = d.get("apply_to") or (APPLY_TO_ONE if sitting.recurring else None)
+    if "date" in body and apply_to in (APPLY_TO_FUTURE, APPLY_TO_ALL):
+        # How Skylight would move the other meals isn't known, so don't risk losing any.
+        raise ServiceValidationError("To move a repeating meal to another day, set apply_to to one")
+    await _guard("update the meal", rt.api.update_meal_sitting(rt.frame_id, sitting_id, day, body, apply_to))
+    # Not async_request_refresh: its cooldown could let the cards reload old data.
+    await rt.meals.async_refresh()
 
 
 async def _run_sidekick(
@@ -899,6 +949,22 @@ SERVICES: dict[str, tuple[vol.Schema, Callable, SupportsResponse]] = {
             }
         ),
         _plan_meal,
+        SupportsResponse.NONE,
+    ),
+    "update_meal": (
+        vol.Schema(
+            {
+                **BASE,
+                vol.Required("meal_id"): cv.string,
+                vol.Optional("date"): cv.date,
+                vol.Optional("meal_slot"): cv.string,
+                vol.Exclusive("recipe", "meal"): cv.string,
+                vol.Exclusive("name", "meal"): vol.All(cv.string, vol.Length(min=1)),
+                vol.Optional("note"): cv.string,
+                vol.Optional("apply_to"): APPLY_TO,
+            }
+        ),
+        _update_meal,
         SupportsResponse.NONE,
     ),
     "import_recipe_from_url": (

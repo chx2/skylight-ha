@@ -98,6 +98,15 @@ SERVICES = {
         "assignees": ("For", "Family members this meal is for.", False, MULTI),
         "add_to_grocery_list": ("Add ingredients to grocery list", "Also add the recipe's ingredients.", False, BOOL),
     }),
+    "update_meal": ("Update meal", "Change a planned meal. Fields left out stay the same.", {
+        "meal_id": ("Meal ID", "The planned meal's id (the id in get_calendar, or the uid in calendar.get_events).", True, TEXT),
+        "date": ("Date", "New day. For a repeating meal, this only works when Apply to is this one.", False, DATE),
+        "meal_slot": SLOT,
+        "recipe": ("Recipe", "Recipe name or id. Replaces the current meal. Use this or Name.", False, TEXT),
+        "name": ("Name", "A meal that isn't in the Recipe Box. Replaces the current meal. Use this or Recipe.", False, TEXT),
+        "note": ("Note", "New note. Empty text removes it.", False, TEXT),
+        "apply_to": ("Apply to", "For repeating meals: this one, this and future, or all. Default: this one.", False, APPLY),
+    }),
     "import_recipe_from_url": ("Import recipe from URL (Sidekick)", "Sidekick reads a recipe web page and adds it to the Recipe Box. Needs Skylight Plus.", {
         "url": ("URL", "Address of the recipe page.", True, {"text": {"type": "url"}}),
         "meal_slot": SLOT,

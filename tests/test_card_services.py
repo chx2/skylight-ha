@@ -13,7 +13,12 @@ import pytest
 import voluptuous as vol
 
 from custom_components.skylight.const import DOMAIN
-from custom_components.skylight.models import parse_events, parse_plus_access, parse_source_calendars
+from custom_components.skylight.models import (
+    parse_chores,
+    parse_events,
+    parse_plus_access,
+    parse_source_calendars,
+)
 from custom_components.skylight.services import _event_dict
 
 from . import payloads as p
@@ -446,6 +451,229 @@ async def test_update_meal_reports_skylight_errors(
     aioclient_mock.patch(f"{p.FRAME}{path}", status=422, json={"errors": ["no"]})
     with pytest.raises(HomeAssistantError, match="couldn't update the meal"):
         await _call(hass, "update_meal", {"meal_id": f"1001_{today}", "name": "X"}, response=False)
+
+
+# ── delete_event ────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("event_id", "data", "query"),
+    [
+        # Skylight rejects apply_to for one-off meals and chores, so don't send it for events.
+        ("7001", {}, {}),
+        ("7001", {"apply_to": "all"}, {}),
+        # Unless told otherwise, only one occurrence is deleted.
+        ("7002-1767018600", {}, {"apply_to": "one"}),
+        ("7002-1767018600", {"apply_to": "future"}, {"apply_to": "future"}),
+        ("7002-1767018600", {"apply_to": "all"}, {"apply_to": "all"}),
+        # Not loaded: the id still says whether it repeats.
+        ("7009-1999999999", {}, {"apply_to": "one"}),
+        ("7010", {}, {}),
+    ],
+)
+async def test_delete_event(
+    hass: HomeAssistant, aioclient_mock, setup_integration, event_id: str, data: dict, query: dict
+) -> None:
+    aioclient_mock.delete(f"{p.FRAME}/calendar_events/{event_id}", json={"meta": {"destroyed_id": event_id}})
+    refreshes = len(calls(aioclient_mock, "GET", "/calendar_events"))
+    await _call(hass, "delete_event", {"event_id": event_id, **data}, response=False)
+    sent = calls(aioclient_mock, "DELETE", f"/calendar_events/{event_id}")
+    assert len(sent) == 1 and dict(sent[0][1].query) == query
+    assert len(calls(aioclient_mock, "GET", "/calendar_events")) == refreshes + 1
+
+
+async def test_delete_event_reports_skylight_errors(
+    hass: HomeAssistant, aioclient_mock, setup_integration
+) -> None:
+    aioclient_mock.delete(
+        f"{p.FRAME}/calendar_events/7001", status=404, json={"errors": ["Record not found"]}
+    )
+    with pytest.raises(HomeAssistantError, match=r"couldn't delete the event.*Record not found"):
+        await _call(hass, "delete_event", {"event_id": "7001"}, response=False)
+
+
+# ── Chores and rewards ──────────────────────────────────────────────────
+
+
+async def test_get_chores(hass: HomeAssistant, aioclient_mock, setup_integration) -> None:
+    today = dt_util.now().date().isoformat()
+    before = len(aioclient_mock.mock_calls)
+    resp = await _call(hass, "get_chores", {})
+    assert [(m["name"], m["stars"], m["lifetime_stars"]) for m in resp["members"]] == [
+        ("Alex", 15, 40),
+        ("Sam", 3, 3),
+    ]
+    chores = {c["summary"]: c for c in resp["chores"]}
+    assert chores["Feed cat"] == {
+        "id": "800",
+        "summary": "Feed cat",
+        "description": "",
+        "emoji": "🐱",
+        "stars": 2,
+        "complete": False,
+        "date": today,
+        "time": None,
+        "assignee_id": p.ALEX,
+        "up_for_grabs": False,
+        "routine": False,
+        "recurring": False,
+    }
+    piano = chores["Piano"]
+    assert piano["id"] == f"801-{today}-1400" and piano["time"] == "14:00"
+    assert piano["recurring"] and piano["complete"]
+    assert chores["Wash car"]["up_for_grabs"] and chores["Wash car"]["assignee_id"] is None
+    assert [(r["id"], r["points"], r["member_id"], r["redeemed_at"]) for r in resp["rewards"]] == [
+        ("600", 10, p.ALEX, None)
+    ]
+    # It's all loaded already, so nothing was requested.
+    assert len(aioclient_mock.mock_calls) == before
+
+
+async def test_get_chores_says_when_they_didnt_load(
+    hass: HomeAssistant, aioclient_mock, config_entry
+) -> None:
+    # The first matching mock wins, so these replace the defaults.
+    for path in ("chores", "rewards", "reward_points"):
+        aioclient_mock.get(f"{p.FRAME}/{path}", status=500, text="nope")
+    p.register_all(aioclient_mock, dt_util.now().date())
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    resp = await _call(hass, "get_chores", {})
+    assert resp["chores"] is None and resp["rewards"] is None
+    assert [m["stars"] for m in resp["members"]] == [None, None]
+
+
+def test_chores_say_whether_they_repeat() -> None:
+    def recurring(chore_id: str, **attributes) -> bool:
+        return parse_chores({"data": [{"id": chore_id, "attributes": attributes}]})[0].recurring
+
+    assert recurring("1", recurring=True) and not recurring("1-2026-11-30", recurring=False)
+    # Skylight didn't say, so go by the id.
+    assert recurring("1-2026-11-30") and not recurring("1")
+
+
+@pytest.mark.parametrize(
+    ("chore_id", "data", "query"),
+    [
+        ("800", {}, {}),
+        ("800", {"apply_to": "all"}, {}),
+        ("801-2026-12-02-1400", {}, {"apply_to": "all"}),
+        ("801-2026-12-02-1400", {"apply_to": "one"}, {"apply_to": "one"}),
+        # Not loaded, but its date means it repeats.
+        ("899-2026-12-02", {}, {"apply_to": "all"}),
+        # There's no telling, so use what was asked for.
+        ("898", {}, {}),
+        ("898", {"apply_to": "all"}, {"apply_to": "all"}),
+    ],
+)
+async def test_delete_chore(
+    hass: HomeAssistant, aioclient_mock, setup_integration, chore_id: str, data: dict, query: dict
+) -> None:
+    aioclient_mock.delete(f"{p.FRAME}/chores/{chore_id}", text="")
+    refreshes = len(calls(aioclient_mock, "GET", "/chores"))
+    await _call(hass, "delete_chore", {"chore_id": chore_id, **data}, response=False)
+    sent = calls(aioclient_mock, "DELETE", f"/chores/{chore_id}")
+    assert len(sent) == 1 and dict(sent[0][1].query) == query
+    assert len(calls(aioclient_mock, "GET", "/chores")) == refreshes + 1
+
+
+@pytest.mark.parametrize(
+    ("chore_id", "path", "data", "body"),
+    [
+        ("800", "800", {"emoji": "", "reward_points": 0}, {"emoji_icon": None, "reward_points": 0}),
+        ("800", "800", {"summary": "Cat", "apply_to": "one"}, {"summary": "Cat"}),
+        ("800", "800", {"up_for_grabs": True}, {"up_for_grabs": True, "category_id": None}),
+        (
+            "802",
+            "802",
+            {"up_for_grabs": False, "assignees": ["Sam"]},
+            {"up_for_grabs": False, "category_ids": [p.SAM]},
+        ),
+        # Without apply_to, the whole series changes.
+        ("801-2026-12-02-1400", "801", {"start_time": None}, {"start_time": None}),
+        (
+            "801-2026-12-02-1400",
+            "801-2026-12-02-1400",
+            {"start": "2026-12-03", "apply_to": "one"},
+            {"start": "2026-12-03", "apply_to": "one"},
+        ),
+    ],
+)
+async def test_update_chore(
+    hass: HomeAssistant, aioclient_mock, setup_integration, chore_id: str, path: str, data: dict, body: dict
+) -> None:
+    aioclient_mock.put(f"{p.FRAME}/chores/{path}", json={})
+    await _call(hass, "update_chore", {"chore_id": chore_id, **data}, response=False)
+    assert [c[2] for c in calls(aioclient_mock, "PUT", f"/chores/{path}")] == [body]
+
+
+@pytest.mark.parametrize(
+    ("data", "error"),
+    [
+        ({}, "Nothing to change"),
+        ({"up_for_grabs": True, "assignees": ["Alex"]}, "not both"),
+        ({"up_for_grabs": False}, "Give assignees"),
+    ],
+)
+async def test_update_chore_rejects_bad_data(
+    hass: HomeAssistant, aioclient_mock, setup_integration, data: dict, error: str
+) -> None:
+    with pytest.raises(ServiceValidationError, match=error):
+        await _call(hass, "update_chore", {"chore_id": "800", **data}, response=False)
+    assert not calls(aioclient_mock, "PUT", "/chores/800")
+
+
+async def test_complete_chore_only_says_who_when_told(
+    hass: HomeAssistant, aioclient_mock, setup_integration
+) -> None:
+    for chore in ("800", "802"):
+        aioclient_mock.put(f"{p.FRAME}/chores/{chore}/completions", json={})
+    await _call(hass, "complete_chore", {"chore_id": "800"}, response=False)
+    await _call(hass, "complete_chore", {"chore_id": "802", "assignee": "Sam"}, response=False)
+    assert "category_id" not in calls(aioclient_mock, "PUT", "/chores/800/completions")[0][2]
+    assert calls(aioclient_mock, "PUT", "/chores/802/completions")[0][2]["category_id"] == p.SAM
+
+
+async def test_change_redeem_and_delete_reward(
+    hass: HomeAssistant, aioclient_mock, setup_integration
+) -> None:
+    aioclient_mock.patch(f"{p.FRAME}/rewards/600", json={})
+    aioclient_mock.post(f"{p.FRAME}/rewards/600/redeem", json={})
+    aioclient_mock.post(f"{p.FRAME}/rewards/600/unredeem", json={})
+    aioclient_mock.delete(f"{p.FRAME}/rewards/600", json={})
+    refreshes = len(calls(aioclient_mock, "GET", "/rewards"))
+    await _call(
+        hass, "update_reward", {"reward_id": "600", "points": 12, "repeatable": True, "emoji": ""}, False
+    )
+    assert calls(aioclient_mock, "PATCH", "/rewards/600")[0][2] == {
+        "point_value": 12,
+        "respawn_on_redemption": True,
+        "emoji_icon": None,
+    }
+    await _call(hass, "redeem_reward", {"reward_id": "600"}, False)
+    assert len(calls(aioclient_mock, "POST", "/rewards/600/redeem")) == 1
+    assert not calls(aioclient_mock, "POST", "/rewards/600/unredeem")
+    await _call(hass, "redeem_reward", {"reward_id": "600", "undo": True}, False)
+    assert len(calls(aioclient_mock, "POST", "/rewards/600/unredeem")) == 1
+    await _call(hass, "delete_reward", {"reward_id": "600"}, False)
+    assert len(calls(aioclient_mock, "DELETE", "/rewards/600")) == 1
+    # Each one refreshes straight away, even in quick succession.
+    assert len(calls(aioclient_mock, "GET", "/rewards")) == refreshes + 4
+    with pytest.raises(ServiceValidationError, match="at least one thing"):
+        await _call(hass, "update_reward", {"reward_id": "600"}, False)
+
+
+async def test_recipe_changes_show_up_straight_away(
+    hass: HomeAssistant, aioclient_mock, setup_integration
+) -> None:
+    aioclient_mock.patch(f"{p.FRAME}/meals/recipes/{p.RECIPE_TACOS}", json={})
+    refreshes = len(calls(aioclient_mock, "GET", "/meals/recipes"))
+    for slot in ("Lunch", "Dinner"):
+        await _call(hass, "update_recipe", {"recipe": "Tacos", "meal_slot": slot}, response=False)
+    bodies = [c[2] for c in calls(aioclient_mock, "PATCH", f"/meals/recipes/{p.RECIPE_TACOS}")]
+    assert [b["meal_category_id"] for b in bodies] == [p.LUNCH, p.DINNER]
+    assert len(calls(aioclient_mock, "GET", "/meals/recipes")) == refreshes + 2
 
 
 # ── Sidekick status ─────────────────────────────────────────────────────

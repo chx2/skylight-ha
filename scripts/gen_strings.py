@@ -58,6 +58,10 @@ SERVICES = {
         "rrule": ("Repeat rule", "iCalendar RRULE, e.g. FREQ=WEEKLY. Empty text stops it repeating. If the event already repeats, set Apply to as well.", False, TEXT),
         "apply_to": ("Apply to", "For repeating events: this one, this and future, or all. Default: this one.", False, APPLY),
     }),
+    "delete_event": ("Delete event", "Permanently delete a calendar event. Events on a connected Google or iCloud calendar are deleted there too.", {
+        "event_id": ("Event ID", "The event's id (the id in get_calendar, or the uid in calendar.get_events).", True, TEXT),
+        "apply_to": ("Apply to", "For repeating events: this one, this and future, or all. Default: this one.", False, APPLY),
+    }),
     "set_event_assignees": ("Set event assignees", "Change which family members a calendar event belongs to. The calendar dialog can't show assignees, so use this.", {
         "event_id": ("Event ID", "The event's id (event_id attribute of a Skylight calendar, or the uid in calendar.get_events).", True, TEXT),
         "assignees": ("Assignees", "Family member names or ids. An empty list un-assigns everyone.", True, MULTI),
@@ -131,6 +135,7 @@ SERVICES = {
         "recipe_source": ("Recipe source", "Generate new recipes, or use the Recipe Box.", False, {"select": {"options": ["generate", "recipe_box"], "translation_key": "recipe_source"}}),
         "add_to_grocery_list": ("Add ingredients to grocery list", "Also add the ingredients.", False, BOOL),
     }),
+    "get_chores": ("Get chores and rewards", "Return family members with their stars, chores and rewards. Used by the Skylight chores and rewards card.", {}),
     "create_chore": ("Create chore", "Add a chore (one per assignee) or an up-for-grabs chore.", {
         "summary": ("Summary", "Chore name.", True, TEXT),
         "assignees": ("Assignees", "Family member names or ids.", False, MULTI),
@@ -147,25 +152,26 @@ SERVICES = {
         "emoji": ("Emoji", "Icon.", False, TEXT),
     }),
     "update_chore": ("Update chore", "Change a chore, including who it's assigned to.", {
-        "chore_id": ("Chore ID", "From a chores list's attributes.", True, TEXT),
+        "chore_id": ("Chore ID", "The id in get_chores, or in a chores list's attributes.", True, TEXT),
         "summary": ("Summary", "New name.", False, TEXT),
         "description": ("Description", "Details.", False, TEXT),
         "start": ("Start", "Day.", False, DATE),
         "start_time": ("Time", "Time of day.", False, TIME),
-        "assignees": ("Assignees", "Family member names or ids.", False, MULTI),
+        "assignees": ("Assignees", "Family member names or ids. If it's up for grabs, turn Up for grabs off too.", False, MULTI),
+        "up_for_grabs": ("Up for grabs", "On: anyone can claim it. Off: assign it to someone with Assignees.", False, BOOL),
         "reward_points": ("Stars", "Stars awarded (0 removes).", False, num(0, 1000)),
-        "emoji": ("Emoji", "Icon.", False, TEXT),
-        "apply_to": ("Apply to", "For repeating chores.", False, APPLY),
+        "emoji": ("Emoji", "Icon. Empty text removes it.", False, TEXT),
+        "apply_to": ("Apply to", "For repeating chores. Needs the id of one occurrence. Default: the whole series.", False, APPLY),
     }),
     "complete_chore": ("Complete chore", "Complete (or un-complete) a chore, crediting a family member.", {
         "chore_id": ("Chore ID", "Occurrence id exactly as listed.", True, TEXT),
-        "assignee": ("Credit to", "Family member who gets the stars.", False, TEXT),
+        "assignee": ("Credit to", "Who did it. Needed for up-for-grabs chores. Leave empty if the chore is assigned to someone.", False, TEXT),
         "completed_on": ("Completed on", "Default: today.", False, DATE),
         "undo": ("Undo", "Mark it not done instead.", False, BOOL),
     }),
     "delete_chore": ("Delete chore", "Permanently delete a chore.", {
-        "chore_id": ("Chore ID", "Chore id.", True, TEXT),
-        "apply_to": ("Apply to", "For repeating chores. Default: the whole series.", False, APPLY),
+        "chore_id": ("Chore ID", "The id in get_chores, or in a chores list's attributes.", True, TEXT),
+        "apply_to": ("Apply to", "For repeating chores. To delete only some of them, use the id of one occurrence. Default: the whole series.", False, APPLY),
     }),
     "create_list": ("Create list", "Create a Skylight list.", {
         "name": ("Name", "List name.", True, TEXT),
@@ -182,6 +188,21 @@ SERVICES = {
         "description": ("Description", "Details.", False, TEXT),
         "emoji": ("Emoji", "Icon.", False, TEXT),
         "repeatable": ("Repeatable", "Comes back after it's redeemed.", False, BOOL),
+    }),
+    "update_reward": ("Update reward", "Change a reward. Fields left out stay the same.", {
+        "reward_id": ("Reward ID", "The id in get_chores.", True, TEXT),
+        "name": ("Name", "New name.", False, TEXT),
+        "points": ("Stars", "New cost in stars.", False, num(1, 10000)),
+        "description": ("Description", "New details. Empty text removes them.", False, TEXT),
+        "emoji": ("Emoji", "Icon. Empty text removes it.", False, TEXT),
+        "repeatable": ("Repeatable", "Comes back after it's redeemed.", False, BOOL),
+    }),
+    "redeem_reward": ("Redeem reward", "Spend a family member's stars on a reward, or undo it.", {
+        "reward_id": ("Reward ID", "The id in get_chores.", True, TEXT),
+        "undo": ("Undo", "Give the stars back instead.", False, BOOL),
+    }),
+    "delete_reward": ("Delete reward", "Permanently delete a reward.", {
+        "reward_id": ("Reward ID", "The id in get_chores.", True, TEXT),
     }),
     "upload_media": ("Upload photo or video", "Send a photo or short video to the frame.", {
         "file_path": ("File path", "Path on the Home Assistant machine, in an allowed folder such as /config/www.", True, TEXT),

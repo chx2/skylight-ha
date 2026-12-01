@@ -395,6 +395,15 @@ class SkylightAPI:
         return await self._request("PUT", f"/frames/{frame_id}/calendar_events/{event_id}", json_body=payload)
 
     async def delete_calendar_event(self, frame_id: str, event_id: str, apply_to: str | None = None) -> None:
+        """Delete an event, or some of a repeating one.
+
+        Other clients have seen this work live for one-off events, and for
+        ``apply_to=all`` with an occurrence's id (the reply is
+        ``{"meta": {"destroyed_id": ...}}``). "one" and "future" are the web
+        app's other values, and are UNVERIFIED for events. Skylight rejects
+        ``apply_to`` for one-off meals and chores, so it's left out for one-off
+        events too.
+        """
         await self._request(
             "DELETE",
             f"/frames/{frame_id}/calendar_events/{event_id}",
@@ -469,11 +478,17 @@ class SkylightAPI:
         recurring_until: str | None = None,
         renewal_interval: int | None = None,
         renewal_unit: str | None = None,
+        reward_points: int | None = None,
+        emoji: str | None = None,
     ) -> dict:
         """Create one chore per category (``chores/create_multiple``).
 
-        Captured body: every key is sent, nulls included.
+        Captured body: every key up to ``category_ids`` is sent, nulls included.
+        ``recurrence_set`` is a list of ``RRULE:...``, and stars and emoji are
+        only there when set. Other clients have seen both work live.
         """
+        if recurrence_set and not recurrence_set.upper().startswith("RRULE:"):
+            recurrence_set = f"RRULE:{recurrence_set}"
         return await self._request(
             "POST",
             f"/frames/{frame_id}/chores/create_multiple",
@@ -482,13 +497,14 @@ class SkylightAPI:
                 "up_for_grabs": up_for_grabs,
                 "routine": routine,
                 "start_time": start_time,
-                "recurrence_set": recurrence_set,
+                "recurrence_set": [recurrence_set] if recurrence_set else None,
                 "renewal_interval": renewal_interval,
                 "renewal_unit": renewal_unit,
                 "recurring_until": recurring_until,
                 "summary": summary,
                 "description": description,
                 "category_ids": [str(c) for c in category_ids],
+                **_compact({"reward_points": reward_points, "emoji_icon": emoji}),
             },
         )
 
@@ -501,6 +517,11 @@ class SkylightAPI:
         apply_to: str | None = None,
         category_ids: list[str] | None = None,
     ) -> dict:
+        """Change a chore.
+
+        With ``apply_to``, ``chore_id`` must be the whole id from the chore
+        list: its date is what says which occurrence is meant.
+        """
         body = dict(attributes)
         if apply_to:
             body["apply_to"] = apply_to
@@ -519,7 +540,12 @@ class SkylightAPI:
         instance_time: str | None = None,
         category_id: str | None = None,
     ) -> dict:
-        """Tick or un-tick a chore (``PUT chores/{series}/completions``)."""
+        """Tick or un-tick a chore (``PUT chores/{series}/completions``).
+
+        ``category_id`` says who did an up-for-grabs chore, and is required to
+        complete one. Other clients report that Skylight rejects it (422) for a
+        chore that's assigned to someone.
+        """
         body = _compact(
             {
                 "status": CHORE_STATUS_COMPLETE if complete else CHORE_STATUS_PENDING,
@@ -532,6 +558,11 @@ class SkylightAPI:
         return await self._request("PUT", f"/frames/{frame_id}/chores/{chore_id}/completions", json_body=body)
 
     async def delete_chore(self, frame_id: str, chore_id: str, apply_to: str | None = None) -> None:
+        """Delete a chore.
+
+        ``apply_to`` is required for repeating chores and rejected (400) for
+        others. As with updates, the whole id says which occurrence is meant.
+        """
         await self._request(
             "DELETE",
             f"/frames/{frame_id}/chores/{chore_id}",

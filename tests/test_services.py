@@ -179,8 +179,6 @@ async def test_generate_meal_plan_dates(hass: HomeAssistant, aioclient_mock, set
 
 async def test_create_chore_with_reward(hass: HomeAssistant, aioclient_mock, setup_integration) -> None:
     aioclient_mock.post(f"{p.FRAME}/chores/create_multiple", json={"data": [{"id": "880"}, {"id": "881"}]})
-    aioclient_mock.put(f"{p.FRAME}/chores/880", json={})
-    aioclient_mock.put(f"{p.FRAME}/chores/881", json={})
     await _call(
         hass,
         "create_chore",
@@ -190,19 +188,24 @@ async def test_create_chore_with_reward(hass: HomeAssistant, aioclient_mock, set
             "start": "2026-12-05",
             "start_time": "17:30",
             "reward_points": 3,
+            "emoji": "🗑️",
+            "rrule": "FREQ=WEEKLY",
         },
     )
     body = calls(aioclient_mock, "POST", "/chores/create_multiple")[0][2]
     assert body["category_ids"] == [p.ALEX, p.SAM] and body["start_time"] == "17:30"
-    assert calls(aioclient_mock, "PUT", "/chores/880")[0][2] == {"reward_points": 3}
+    assert body["reward_points"] == 3 and body["emoji_icon"] == "🗑️"
+    assert body["recurrence_set"] == ["RRULE:FREQ=WEEKLY"]
+    # Stars and emoji go with the chore, so there's nothing to change afterwards.
+    assert not [c for c in aioclient_mock.mock_calls if c[0].upper() == "PUT"]
 
 
 async def test_update_chore_reassigns(hass: HomeAssistant, aioclient_mock, setup_integration) -> None:
-    aioclient_mock.put(f"{p.FRAME}/chores/801", json={})
-    await _call(
-        hass, "update_chore", {"chore_id": "801-2026-11-27-1400", "assignees": ["Alex"], "apply_to": "future"}
-    )
-    body = calls(aioclient_mock, "PUT", "/chores/801")[0][2]
+    # The whole id says which occurrence to change.
+    chore = "801-2026-11-27-1400"
+    aioclient_mock.put(f"{p.FRAME}/chores/{chore}", json={})
+    await _call(hass, "update_chore", {"chore_id": chore, "assignees": ["Alex"], "apply_to": "future"})
+    body = calls(aioclient_mock, "PUT", f"/chores/{chore}")[0][2]
     assert body == {"apply_to": "future", "category_ids": [p.ALEX]}
 
 

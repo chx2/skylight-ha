@@ -4,6 +4,66 @@ All notable changes to this integration are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-01
+
+### Added
+
+- **Skylight chores and rewards card** (`custom:skylight-chores-card`), listed with the
+  other cards when you add a card:
+  - Tick chores, see everyone's stars, and redeem rewards or undo it. For up-for-grabs
+    chores, the card asks who did it.
+  - Add, edit and delete chores and rewards. For repeating chores, choose **This chore
+    only**, **This and future chores** or **All of these chores**.
+  - In the visual editor, choose whether to show chores, rewards or both, whose to show and
+    how many days. You can hide up-for-grabs and finished items. To only allow ticking and
+    redeeming, turn off **Allow adding, editing and deleting**.
+- **Delete events on the calendar card.** Edit an event and choose **Delete**. For repeating
+  events, choose which ones first. Skylight's app uses the same request. Other projects have
+  seen it work for single events and whole series, but not yet for **This event only** or
+  **This and future events**.
+- **Everyone's colors on the calendar card.** When an event is for several people, its
+  color line is split evenly between their colors. So are the dots in the lists and on
+  phones. Before, only one person's color was shown.
+- **Pages on the recipe card.** It shows 10 recipes at a time. Choose how many on the card,
+  or set the default with `page_size`.
+- **Meal type filters on the recipe card.** Choose one or more types, or **No meal type**.
+  `meal_slots` sets which are chosen at first. You can also set a recipe's meal type when you
+  add or edit it.
+- `skylight.delete_event`: delete an event. For a repeating event, it deletes only that one
+  unless you set `apply_to`.
+- `skylight.get_chores`: returns family members with their stars, chores and rewards.
+- `skylight.update_reward`, `skylight.redeem_reward` and `skylight.delete_reward`.
+- `skylight.update_chore` accepts `up_for_grabs`.
+
+### Fixed
+
+- **Typing in the recipe card's search box no longer loses focus** or closes the keyboard
+  on phones. All the cards now only redraw when something has changed, so refreshes are
+  less likely to interrupt your typing.
+- `skylight.create_chore` sends `rrule` in the format Skylight expects. Stars and emoji are
+  now sent with the new chore, instead of in a second request.
+- `skylight.delete_chore` works for repeating chores. `delete_chore` and `update_chore` now
+  tell Skylight which occurrence you mean when you set `apply_to`. It's left out for chores
+  that don't repeat, because Skylight rejects it.
+- **Chores to-do lists:**
+  - Ticking a chore that's assigned to someone no longer sends who did it. Other projects
+    report that Skylight rejects that. It's still sent for up-for-grabs chores on a
+    person's list.
+  - Deleting a repeating chore now removes only that day. Before, the request left out
+    something Skylight requires. Removing completed items never deletes a whole series.
+- Changes to recipes, chores and rewards made with the cards or actions show up straight
+  away, even in quick succession.
+
+### Not yet confirmed on a real frame
+
+- Deleting **This event only** or **This and future events**.
+- Changing or deleting only some of a repeating chore, including from the to-do lists,
+  and assigning an up-for-grabs chore
+  to someone.
+- Changing, redeeming and deleting rewards.
+
+Steps for checking these are in `docs/TESTING.md`, sections 4, 7 and 9.
+
 ## [0.3.0] - 2026-11-30
 
 ### Added
@@ -159,6 +219,7 @@ commits carried the placeholder version 4.0.0, which was never tagged or release
 - Frame controls, photo uploads and the latest photo.
 - The Skylight recipes and Skylight meal plan dashboard cards.
 
+[0.4.0]: https://github.com/chx2/skylight-ha/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/chx2/skylight-ha/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/chx2/skylight-ha/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/chx2/skylight-ha/compare/v0.0.1...v0.1.0

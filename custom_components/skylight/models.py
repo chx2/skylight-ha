@@ -12,6 +12,7 @@ from typing import Any
 
 from dateutil.parser import isoparse
 
+from .chore_ids import split_chore_uid
 from .const import CHORE_COMPLETE_STATUSES, MEAL_SLOT_WINDOWS
 
 
@@ -448,6 +449,7 @@ class Chore:
     up_for_grabs: bool
     routine: bool
     rrule: str | None
+    recurring: bool
 
 
 def parse_chores(doc: Any) -> list[Chore]:
@@ -460,6 +462,9 @@ def parse_chores(doc: Any) -> list[Chore]:
         )
         start = attrs.get("start") or attrs.get("date")
         assignee = _rel_id(c, "category") or (str(attrs["category_id"]) if attrs.get("category_id") else None)
+        recurring = attrs.get("recurring")
+        if not isinstance(recurring, bool):  # only repeating chores have a date in their id
+            recurring = split_chore_uid(str(c.get("id"))).instance_date is not None
         out.append(
             Chore(
                 id=str(c.get("id")),
@@ -475,6 +480,7 @@ def parse_chores(doc: Any) -> list[Chore]:
                 up_for_grabs=bool(attrs.get("up_for_grabs")) or assignee is None,
                 routine=bool(attrs.get("routine")),
                 rrule=_rrule_string(attrs.get("recurrence_set") or attrs.get("rrule")),
+                recurring=recurring,
             )
         )
     return out

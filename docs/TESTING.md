@@ -54,6 +54,9 @@ Then go to `http://localhost:8765/tests/frontend/cards.html`.
 - Add `?sidekick=no` or `?sidekick=unknown` to see the add recipe card without Plus, or when Skylight doesn't say.
 - Add `?skylight_recipe=501` to open a recipe's page directly.
 - To make the next action fail, run `failNext = "Some error"` in the browser console. Check that forms keep what you typed.
+- Add `?chores=off` or `?rewards=off` to see the chores card when a frame doesn't have them. The fake Skylight rejects a chore if it's completed with the wrong `assignee`.
+- There are 29 recipes, so the recipe card has several pages.
+- The calendar has events for nobody, one person, two people and three people. Kim's color isn't valid, so it should be gray.
 - The calendar and meal plan cards share their meals, so a change on one should show on the other.
 - Check phone width and dark mode too. The page follows your browser's dark mode setting.
 
@@ -134,7 +137,13 @@ Use the calendar panel (sidebar → Calendar) or a Calendar card.
 | 4.11 | `skylight.update_event` with the `event_id` of `HA Test 5` and only a new `summary` | The title changes. Its time, people, location and notes **stay the same** | 🟡 |
 | 4.12 | `skylight.update_event` on one `HA Test 3` occurrence: change only its `summary` with `apply_to: all`. Then change its times with `apply_to: future`, and again with `apply_to: all` | Changing the title doesn't move any dates. Each time change moves only the weeks it should, and **no weeks go missing**. Note exactly which ones moved | 🟡 |
 | 4.13 | `skylight.update_event` on `HA Test 2` with `rrule: FREQ=WEEKLY`. Then, using the `uid` of its first occurrence, `rrule: ""` and `apply_to: all` | It repeats, then stops repeating | 🟡 |
-| 4.14 | Delete all `HA Test` events | Removed from the frame | ✅ |
+| 4.14 | `skylight.delete_event` with the `event_id` of `HA Test 1` (it doesn't repeat) | Removed from the frame | ✅ |
+| 4.15 | Create a weekly `HA Test 10`. Run `skylight.delete_event` with the `uid` of its second occurrence and no `apply_to`, then with the fourth's and `apply_to: future` | First only the second goes, then the fourth and everything after it. **The first and third remain** | 🟡 |
+| 4.16 | `skylight.delete_event` with a remaining `HA Test 10` occurrence and `apply_to: all` | The whole series is gone | ✅ |
+| 4.17 | `skylight.delete_event` with `HA Test 4` (Google/iCloud) | Also gone from Google/iCloud | 🟡 |
+| 4.18 | Delete the other `HA Test` events from the calendar panel | Removed from the frame | ✅ |
+
+Event deletion was checked against Skylight's web app in November 2026: `DELETE /frames/{frame}/calendar_events/{event}?apply_to=one|future|all`, with the whole event id. Captured app traffic has `apply_to=all` with an occurrence's id, and the reply `{"meta": {"destroyed_id": …}}`. Other clients have deleted one-off events without `apply_to`.
 
 ### 5. Recipes
 
@@ -176,17 +185,28 @@ For 6.1 to 6.4, **write down the `status` value in the response**. If a job neve
 
 | # | Do this | Expect | Certainty |
 |---|---|---|---|
-| 7.1 | Tick a chore on a person's chores list, then untick it | Star balance goes up, then back down | ✅ |
+| 7.1 | Tick a chore on a person's chores list, then untick it | Star balance goes up, then back down. The stars go to that person | ✅ without `category_id` (other projects) |
 | 7.2 | Tick a **timed, repeating** chore | Completes today's occurrence only | ✅ |
 | 7.3 | Add `HA Test chore` with a due date and time to a person's list | On the frame at that time | ✅ |
-| 7.4 | `skylight.create_chore` with `assignees: [<two people>]`, `reward_points: 2`, `emoji: 🧪` | One chore each, with 2 stars and 🧪 | 🟡 for stars and emoji |
+| 7.4 | `skylight.create_chore` with `assignees: [<two people>]`, `reward_points: 2`, `emoji: 🧪`, `rrule: FREQ=DAILY` | One daily chore each, with 2 stars and 🧪 | ✅ seen in other projects |
 | 7.5 | `skylight.update_chore` with a chore id from a chores list's attributes, and `assignees: [<other person>]` | Chore moves to that person | 🟡 |
 | 7.6 | Task Box: add `HA Test task`, rename it, delete it | Each change shows in the app | 🟡 |
 | 7.7 | Rewards: add `HA Test reward · 1` to a person | Reward with cost 1 in the app | 🟡 |
 | 7.8 | Tick that reward (person needs at least 1 star), then untick | Stars spent, then refunded | 🟡 |
-| 7.9 | Delete the reward | Gone | 🟡 |
+| 7.9 | Using its `id` from `skylight.get_chores`: `skylight.update_reward` with only `points: 2`, then `skylight.delete_reward` | Only the cost changes. Then it's gone | 🟡 |
 | 7.10 | Grocery list: add, tick, rename and delete an item | Mirrors in the app | ✅ |
 | 7.11 | `skylight.create_list` with `name: HA Test list`, then `skylight.delete_list` | List appears, then is deleted | 🟡 |
+| 7.12 | Using the ids of 7.4's chores from `skylight.get_chores`: `skylight.update_chore` on tomorrow's with `summary: HA Test renamed` and `apply_to: one` | Only tomorrow's is renamed | 🟡 |
+| 7.13 | `skylight.delete_chore` on a later one with `apply_to: one`, on one after that with `apply_to: future`, then on today's without `apply_to` | Each removes only what it should. The last removes the rest of that person's chores | 🟡 for `one` and `future`, ✅ for the whole series |
+| 7.14 | `skylight.update_chore` on a one-off chore with `up_for_grabs: true`, then `up_for_grabs: false` and `assignees` | It moves to up for grabs, then to that person | ✅ for the first, 🟡 for the second |
+| 7.15 | `skylight.complete_chore` on an assigned chore without `assignee`, then on an up-for-grabs chore with `assignee` | Both are done, and the stars go to the right people | ✅ seen in other projects |
+| 7.16 | On a person's chores to-do list, delete one day of a repeating `HA Test` chore. Then tick another day and remove completed items. **Other completed chores on that list are removed too**, so use a list where that's OK | Only those two days go. **The other days remain**, and the stars don't change | 🟡 |
+
+Other projects report three rules for chores, and Skylight's web app follows the first two:
+
+- Changing or deleting a chore uses its whole id (`801-2026-11-27-1400`), but completing one uses only the series id (`801`).
+- `apply_to` is required to delete a repeating chore, and rejected for a chore that doesn't repeat.
+- `category_id` is required to complete an up-for-grabs chore, and rejected (422) for an assigned one. The to-do lists, actions and card all follow this, except that ticking a chore on the **Up-for-grabs chores** list can't say who did it. Use the card or `skylight.complete_chore` for those.
 
 ### 8. Frame and photos ✅
 
@@ -195,7 +215,7 @@ For 6.1 to 6.4, **write down the `status` value in the response**. If a job neve
 
 ### 9. Dashboard cards
 
-Edit a dashboard → **Add card** → search for **Skylight**. All four cards appear in the picker. If they don't, refresh the browser with Ctrl+F5.
+Edit a dashboard → **Add card** → search for **Skylight**. All five cards appear in the picker. If they don't, refresh the browser with Ctrl+F5.
 
 ```yaml
 type: custom:skylight-recipe-card
@@ -218,6 +238,19 @@ type: custom:skylight-calendar-card
 type: custom:skylight-add-recipe-card
 ```
 
+```yaml
+type: custom:skylight-chores-card
+```
+
+- [ ] **Recipe card, search:** on your phone, type a recipe's name in the search box. The keyboard stays open for the whole name, including with predictive text. Leave the cursor there for over 10 minutes while recipes refresh, then keep typing.
+- [ ] **Recipe card, pages:** 10 recipes are shown. Change pages, open a recipe, then go back: you return to the same page. Try each **Per page** choice, and set `page_size`.
+- [ ] **Recipe card, meal types:** try one, several and **No meal type**, and combine them with a search. Change a recipe's meal type: it moves to the right filter straight away. Set `meal_slots`.
+- [ ] **Calendar card, deleting events:** add a throwaway `HA Test 11`, edit it and choose **Delete**. Cancel first: nothing changes. Then delete it: it's gone here and on the frame. Do the same for a weekly `HA Test 12` with each of the three choices 🟡. Read-only events have no **Delete**.
+- [ ] **Chores card, ticking:** tick a chore and untick it, then do the same with a repeating one and an up-for-grabs one. Stars change for the right person here and on the frame. Tick one on the frame: the card catches up at the next refresh.
+- [ ] **Chores card, adding and editing:** add `HA Test chore` for two people, then a repeating one and an up-for-grabs one. Change each field. Move one between people and up for grabs 🟡. Edit and delete a repeating chore with each of the three choices 🟡.
+- [ ] **Chores card, rewards** 🟡**:** add a 1-star reward, edit its cost, redeem it, undo it, then delete it. A reward that costs too much can't be redeemed.
+- [ ] **Chores card, settings:** try each one. With editing turned off, there are no add, edit or delete buttons. With finished items hidden, something you've just ticked can still be undone.
+- [ ] **Calendar card, colors:** find events for one person, two people, three or more, and nobody. In month view on a wide screen, each line has an equal part for each person, and is gray for nobody. The dots in the list below, in agenda view and in month view on your phone match. Compare the lines with your frame: the order of the colors may differ.
 - [ ] **Calendar card, adding events:** **Who's it for?** lists everyone on the frame. Add `HA Test 6` for two people, and an all-day `HA Test 7` lasting two days. Both show the right days and people here and on the frame. Delete them afterwards from Home Assistant's Calendar page.
 - [ ] **Calendar card, editing events** 🟡**:** add a throwaway `HA Test 8` with people, a location and notes.
   - In month view on a wide screen, click its name and change only the title. Everything else stays the same here and on the frame.
@@ -236,7 +269,7 @@ type: custom:skylight-add-recipe-card
 - [ ] **Calendar card, filters on a phone:** tap **Filters** and choose a person, a meal category and a calendar. The filters stay open while you choose. Tap **Filters** again: they close, and the button shows your choices. **Clear** clears them.
 - [ ] **Calendar card, filters:** try each person, **Unassigned**, **Meal plan** and a connected calendar. Reload the page: your filters are still set.
 - [ ] **Calendar card, meals:** try one meal category, then several. The list matches the categories on your frame, including any you've added. Turn off **Meal plan**: the categories are hidden. Reload the page: your choices are still set.
-- [ ] **Card picker:** under **By card**, all four cards have previews. Under **By entity**, the Recipe Box suggests the recipe and add recipe cards, the meal plan calendar suggests the meal plan card, and your other Skylight calendars suggest the calendar card.
+- [ ] **Card picker:** under **By card**, all five cards have previews. Under **By entity**, chores, rewards and stars suggest the chores and rewards card, the Recipe Box suggests the recipe and add recipe cards, the meal plan calendar suggests the meal plan card, and your other Skylight calendars suggest the calendar card.
 - [ ] **Visual editors:** open each card's editor. Opening it doesn't change its YAML. The calendar's lists show your family members and meal categories. Change each setting, save the card and reload the page.
 - [ ] **Visual editors, existing YAML:** edit an add recipe card that has `sidekick: false`. It shows **Never show**, and changing only the title keeps `sidekick: false`.
 - [ ] **Calendar card, dates:** go forward six months. Events there still load.

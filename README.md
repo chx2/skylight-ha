@@ -63,10 +63,11 @@ If Skylight changes its sign-in page and direct sign-in fails, setup shows a lin
 Entity IDs below assume a frame named **Family** and a family member named **Alex**. Look up yours under **Settings → Devices & services → Skylight → your frame**.
 
 1. **Add the Skylight cards** to a dashboard. Edit the dashboard, select **Add card**, open the **By card** tab and search for "Skylight". You can also start from **By entity**: pick your Recipe Box or a Skylight calendar to see the cards that use it. Every card has a visual editor, so you don't need to write YAML:
-   - **Skylight calendar**: your family calendar, with filters for people and meals. Click an event or meal to edit it, and choose who events are for from a dropdown.
-   - **Skylight recipes**: each recipe on its own page. Search, edit and plan recipes, and add their ingredients to your grocery list.
+   - **Skylight calendar**: your family calendar, with filters for people and meals. Click an event or meal to edit it, choose who events are for from a dropdown, and delete events.
+   - **Skylight recipes**: each recipe on its own page. Search, filter by meal type, edit and plan recipes, and add their ingredients to your grocery list.
    - **Skylight add recipe**: add a recipe from a link, a photo or a description with Sidekick, or write it yourself.
    - **Skylight meal plan**: a week grid of meals you can add to and clear.
+   - **Skylight chores and rewards**: tick chores, see everyone's stars and redeem rewards. You can add, edit and delete them too.
 2. **Add a to-do list card** for `todo.family_grocery` (or whatever your grocery list is called).
 3. Try it out: tick a recipe in the **Recipe Box** list. Its ingredients appear on your Skylight grocery list a moment later.
 
@@ -84,7 +85,7 @@ The [example dashboard](#example-dashboard) puts all of this on one page.
 
 #### The Skylight calendar card
 
-Use this card to add and edit events, including who they're for, and to edit planned meals. It needs no settings. You can change these in the visual editor or in YAML:
+Use this card to add, edit and delete events, including who they're for, and to edit planned meals. It needs no settings. You can change these in the visual editor or in YAML:
 
 ```yaml
 type: custom:skylight-calendar-card
@@ -99,6 +100,7 @@ recipes_path: /family/recipes   # the dashboard view with your recipe card
 ```
 
 - **Add event** opens a form where **Who's it for?** lists your Skylight family members. Tick as many as you like, or none.
+- **Colors:** each event has the color of the person it's for. If it's for several people, its line or dot is split evenly between their colors. Events that aren't for anyone in particular are gray.
 - **To edit an event**, click it in month view. In agenda view, on a phone or with a keyboard, open the event from the list and choose **Edit**.
   - You can change its title, people, dates and times, location and notes, or make it repeat. Changing the start date moves the end date too.
   - For a repeating event, choose **This event only**, **This and future events** or **All events**. To change how often it repeats, use the Skylight app or `skylight.update_event`.
@@ -110,7 +112,7 @@ recipes_path: /family/recipes   # the dashboard view with your recipe card
 - **Filters:** on a phone or a narrow card, tap **Filters** to see them. The button shows what's chosen. Then tap people to show only their events, and tap again to remove them. With nobody chosen, everyone's events are shown. **Unassigned** shows events that aren't for anyone in particular. **Meal plan** shows or hides meals, whoever you've chosen. While meals are shown, you can also choose from your frame's categories, such as Breakfast, Lunch and Dinner, including any you've added. Choose one or more, or none to see them all. If you have more than one connected calendar, you can also show just one.
 - Each browser remembers its filters. **Clear filters** (**Clear** on narrow cards) clears the people, meal category and calendar filters. Changing `people`, `show_meals` or `meal_slots` resets the saved filters.
 - **Open recipe** appears on meals with a recipe when the recipe card is on the same view, or `recipes_path` is set.
-- To delete events, use Home Assistant's Calendar page.
+- **To delete an event**, edit it and choose **Delete**. For a repeating event, first choose **This event only**, **This and future events** or **All events**. Events on a connected Google or iCloud calendar are deleted there too, and you can't undo it.
 - The card refreshes every 5 minutes, and straight after you add or edit something. Add `config_entry_id` if you have several frames.
 
 #### Home Assistant's own calendar
@@ -161,6 +163,7 @@ Pick the calendar in the event dialog. Where the event goes depends on the calen
     assignees: [Alex, Sam]   # names or ids; [] removes everyone
   ```
 - **Use the `skylight.update_event` action** to change other things too, such as the title or times. Fields you leave out stay the same. For repeating events it changes only that one unless you set `apply_to`, while `set_event_assignees` changes them all.
+- **Use the `skylight.delete_event` action** to delete an event. For repeating events it deletes only that one unless you set `apply_to`.
 
 Each event's description ends with a read-only line such as **— Assigned to: Alex, Sam**. Editing the event in Home Assistant keeps its assignees, and that line is never saved back to Skylight.
 
@@ -183,10 +186,16 @@ The **Skylight recipes** card gives each recipe its own page, with no checkboxes
 ```yaml
 type: custom:skylight-recipe-card
 entity: todo.family_recipe_box
-meal_slot_entity: select.family_meal_slot   # optional: adds "Plan this recipe"
+# Everything below is optional
+meal_slot_entity: select.family_meal_slot   # adds "Plan this recipe"
+page_size: 10                               # recipes on each page (up to 100)
+meal_slots: [Dinner]                        # which meal types to show at first; default: all
 ```
 
-Tap a recipe to open its page. **‹** and **›** move through your recipes, or through your search results if you've searched. **← All recipes** or your device's back button takes you back to the list. Each page has its own address, so you can bookmark it. For the most room, put the card on its own view of type **Panel**.
+- **Pages:** the list shows 10 recipes at a time. Use **‹** and **›** below it to change pages. **Per page** shows 25, 50 or all of them, until you reload the page.
+- **Meal types:** tap one or more to filter the list, or none to see every recipe. The list only includes types your recipes use. **No meal type** finds recipes without one. To set a recipe's meal type, edit the recipe.
+
+Tap a recipe to open its page. **‹** and **›** move through your recipes, or only the ones that match if you've searched or filtered. **← All recipes** or your device's back button takes you back to the list. Each page has its own address, so you can bookmark it. For the most room, put the card on its own view of type **Panel**.
 
 #### Adding recipes
 
@@ -255,19 +264,48 @@ These actions wait for Sidekick to finish (up to 2 minutes; change this in [opti
 
 ### Chores
 
+#### The Skylight chores and rewards card
+
+Use this card to tick chores, see everyone's stars and redeem rewards. It needs no settings. You can change these in the visual editor or in YAML:
+
+```yaml
+type: custom:skylight-chores-card
+# Everything below is optional
+title: Chores
+show: both                # or chores, or rewards
+default_view: chores      # or rewards
+people: [Alex]            # whose to show; default: everyone
+days: 1                   # how many days of chores, starting today (up to 8)
+show_up_for_grabs: true
+show_completed: true      # finished chores and redeemed rewards
+allow_editing: true       # false only allows ticking and redeeming
+```
+
+- **Tap the circle** to finish a chore, and tap it again to undo. For an up-for-grabs chore, choose who did it. That person gets the stars.
+- Overdue chores stay on the card until they're done. Chores without a date are always shown.
+- **Add chore** can make a chore for several people, or one that's up for grabs, with a time, stars and an emoji. It can also repeat.
+- **Edit** changes a chore or deletes it. For a repeating chore, first choose **This chore only**, **This and future chores** or **All of these chores**. Only **This chore only** can move it to another day. To change how often a chore repeats, use the Skylight app.
+- **Rewards** shows each person's stars and how many more they need. **Redeem** asks first, then spends the stars. **Undo** gives them back.
+- **For a tablet children use**, set `allow_editing: false`, and add one card per person with `people`. This hides the add, edit and delete buttons on that card. It isn't a security setting: anyone who can open Home Assistant can still use the to-do lists and actions.
+- If `show_completed` is off, anything you've just finished stays until you reload the page, so you can still undo it.
+
+#### To-do lists and actions
+
 - `todo.family_alex_chores` holds each person's chores; `todo.family_up_for_grabs_chores` holds the ones anyone can claim.
 - **Tick** to complete a chore; the stars go to that person. Untick to undo.
+- **Delete** removes a chore. For a repeating chore, it removes only that day, and so does removing completed items. To delete more of a repeating chore, use the card or `skylight.delete_chore`.
 - **Add an item** to create a chore. Its due date, and time if you set one, become the chore's day and time.
 - Use `skylight.create_chore` for repeating chores, chores that renew after completion ("every 30 days after it's done"), stars, emoji, or several people at once.
-- `skylight.update_chore` can **move a chore to someone else**. `skylight.complete_chore` can credit any family member.
+- `skylight.update_chore` can **move a chore to someone else**, or make it up for grabs. With `skylight.complete_chore`, set `assignee` for an up-for-grabs chore to say who did it.
 
 ### Stars and rewards
 
+- The [chores and rewards card](#the-skylight-chores-and-rewards-card) shows everyone's stars and rewards. You can use it to redeem, add, edit and delete rewards.
 - `sensor.family_alex_stars` shows Alex's current stars; the lifetime total is in its attributes.
 - `todo.family_alex_rewards` lists Alex's rewards, shown as `🍦 Ice cream · 10⭐`.
   - **Tick** a reward to redeem it, which spends the stars. Untick to undo.
   - **Add** a reward by typing its name and star cost: `Movie night · 20` (also `Movie night (20)` or `Movie night 20 stars`).
-- `skylight.create_reward` adds the same reward to several people at once, and can make it repeatable.
+- `skylight.create_reward` adds the same reward to several people at once, and can make it repeatable. `skylight.update_reward`, `redeem_reward` and `delete_reward` use the reward's `id` from `skylight.get_chores`.
 
 ### Lists
 
@@ -317,12 +355,7 @@ A full view, ready to paste: edit dashboard → ⋮ → **Raw configuration edit
       cards:
         - type: todo-list
           entity: todo.family_grocery
-        - type: todo-list
-          entity: todo.family_alex_chores
-        - type: todo-list
-          entity: todo.family_alex_rewards
-        - type: tile
-          entity: sensor.family_alex_stars
+        - type: custom:skylight-chores-card
 ```
 
 ## Automation ideas
@@ -454,16 +487,16 @@ All are under `skylight.` in **Developer tools → Actions**, where each field i
 
 | Area | Actions |
 |---|---|
-| Calendar | `get_calendar`, `create_event`, `update_event`, `set_event_assignees` |
+| Calendar | `get_calendar`, `create_event`, `update_event`, `delete_event`, `set_event_assignees` |
 | Recipes | `list_recipes`, `create_recipe`, `update_recipe`, `delete_recipe`, `add_recipe_to_grocery_list` |
 | Meals | `plan_meal`, `update_meal` |
 | Sidekick (Plus) | `import_recipe_from_url`, `import_recipe_from_photo`, `generate_recipe`, `generate_meal_plan` |
-| Chores | `create_chore`, `update_chore`, `complete_chore`, `delete_chore` |
-| Rewards | `create_reward` |
+| Chores | `get_chores`, `create_chore`, `update_chore`, `complete_chore`, `delete_chore` |
+| Rewards | `create_reward`, `update_reward`, `redeem_reward`, `delete_reward` |
 | Lists | `create_list`, `delete_list` |
 | Photos | `upload_media` |
 
-Actions marked "returns a response" in Developer tools (`get_calendar`, `create_event`, `list_recipes`, the Sidekick actions, `create_recipe`, `add_recipe_to_grocery_list`) can store their result with `response_variable:` in scripts.
+Actions marked "returns a response" in Developer tools (`get_calendar`, `get_chores`, `create_event`, `list_recipes`, the Sidekick actions, `create_recipe`, `add_recipe_to_grocery_list`) can store their result with `response_variable:` in scripts.
 
 ### Options
 
@@ -504,10 +537,11 @@ Changes made in Home Assistant refresh straight away. Changes made on the frame 
 ## Known limits
 
 - Home Assistant's event editor can't show who an event is for. Use the Skylight calendar card, per-person calendars, `create_event`, `update_event` or `set_event_assignees`.
-- The Skylight calendar card can't delete events, move them to another calendar, or change how often a repeating event repeats.
+- The Skylight calendar card can't move events to another calendar, or change how often a repeating event repeats. The chores and rewards card can't change how often a chore repeats either, or who a reward is for.
+- Read-only events, such as holiday feeds, can't be edited or deleted.
 - Skylight stores ingredients as text, so the quality of ingredient lists depends on the recipe text.
 - Skylight only shares photos sent from the signed-in account.
-- A few requests are modelled on Skylight's web app and still being confirmed on real frames: whether the account has Plus, creating an event for several people, editing only part of an event, changing the times of a whole repeating event, Sidekick job status values, renaming Task Box items, and creating rewards and lists. If one fails, the debug log shows exactly why. See [docs/TESTING.md](docs/TESTING.md).
+- A few requests are modelled on Skylight's web app and still being confirmed on real frames: whether the account has Plus, creating an event for several people, editing only part of an event, changing the times of a whole repeating event, deleting only some of a repeating event, changing or deleting only some of a repeating chore, assigning an up-for-grabs chore to someone, Sidekick job status values, renaming Task Box items, managing and redeeming rewards, and creating lists. If one fails, the debug log shows exactly why. See [docs/TESTING.md](docs/TESTING.md).
 
 ## Development
 
@@ -519,6 +553,6 @@ Versions follow [Semantic Versioning](https://semver.org/). [CHANGELOG.md](CHANG
 
 ## Credits and license
 
-MIT licensed; see [LICENSE](LICENSE). Some sign-in, upload and chore-id code is adapted from earlier MIT-licensed work; see [NOTICE](NOTICE). The Skylight name and logo belong to their owner, aren't covered by the MIT license, and are only used to identify the service. API research drew on the community projects [chrischall/skylight-mcp](https://github.com/chrischall/skylight-mcp), [joshuaswarren/pyskylight](https://github.com/joshuaswarren/pyskylight) and [TheEagleByte/skylight-api](https://github.com/TheEagleByte/skylight-api).
+MIT licensed; see [LICENSE](LICENSE). Some sign-in, upload and chore-id code is adapted from earlier MIT-licensed work; see [NOTICE](NOTICE). The Skylight name and logo belong to their owner, aren't covered by the MIT license, and are only used to identify the service. API research drew on the community projects [chrischall/skylight-mcp](https://github.com/chrischall/skylight-mcp), [joshuaswarren/pyskylight](https://github.com/joshuaswarren/pyskylight), [TheEagleByte/skylight-api](https://github.com/TheEagleByte/skylight-api), [dknowles2/pyskylight](https://github.com/dknowles2/pyskylight) and [jwmoss/skycli](https://github.com/jwmoss/skycli).
 
 Developed with the help of an AI coding assistant (Claude, by Anthropic). See the note at the top.

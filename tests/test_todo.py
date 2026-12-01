@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
+from homeassistant.util import dt as dt_util
 import pytest
 
 from custom_components.skylight.todo import parse_reward_summary
@@ -57,7 +58,7 @@ async def test_delete_recipe(hass: HomeAssistant, aioclient_mock, setup_integrat
     assert calls(aioclient_mock, "DELETE", f"/meals/recipes/{p.RECIPE_TACOS}")
 
 
-async def test_complete_member_chore_credits_member(
+async def test_complete_assigned_chore_doesnt_say_who(
     hass: HomeAssistant, aioclient_mock, setup_integration
 ) -> None:
     aioclient_mock.put(f"{p.FRAME}/chores/800/completions", json={})
@@ -65,9 +66,59 @@ async def test_complete_member_chore_credits_member(
     assert items[0]["summary"] == "🐱 Feed cat (⭐2)"
     await _todo(hass, "update_item", "todo.family_alex_chores", item="800", status="completed")
     body = calls(aioclient_mock, "PUT", "/chores/800/completions")[0][2]
-    assert body["status"] == "complete" and body["category_id"] == p.ALEX
+    assert body["status"] == "complete"
+    # Skylight already knows, and rejects category_id for an assigned chore.
+    assert "category_id" not in body
     assert "instance_date" not in body
     assert not calls(aioclient_mock, "PUT", "/chores/800")
+
+
+async def test_complete_claimed_chore_credits_member(
+    hass: HomeAssistant, aioclient_mock, config_entry
+) -> None:
+    # Up for grabs, but on Alex's list. The first matching mock wins.
+    today = dt_util.now().date()
+    doc = p.chores(today)
+    doc["data"][0]["attributes"]["up_for_grabs"] = True
+    aioclient_mock.get(f"{p.FRAME}/chores", json=doc)
+    p.register_all(aioclient_mock, today)
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    aioclient_mock.put(f"{p.FRAME}/chores/800/completions", json={})
+    await _todo(hass, "update_item", "todo.family_alex_chores", item="800", status="completed")
+    assert calls(aioclient_mock, "PUT", "/chores/800/completions")[0][2]["category_id"] == p.ALEX
+
+
+async def test_delete_one_off_chore(hass: HomeAssistant, aioclient_mock, setup_integration) -> None:
+    aioclient_mock.delete(f"{p.FRAME}/chores/800", text="")
+    await _todo(hass, "remove_item", "todo.family_alex_chores", item=["800"])
+    sent = calls(aioclient_mock, "DELETE", "/chores/800")
+    assert len(sent) == 1 and "apply_to" not in sent[0][1].query
+
+
+async def test_clearing_completed_chores_keeps_the_series(
+    hass: HomeAssistant, aioclient_mock, setup_integration
+) -> None:
+    chore = f"801-{dt_util.now().date().isoformat()}-1400"
+    aioclient_mock.delete(f"{p.FRAME}/chores/{chore}", text="")
+    await _todo(hass, "remove_completed_items", "todo.family_sam_chores")
+    deletes = [c for c in aioclient_mock.mock_calls if c[0].upper() == "DELETE"]
+    assert [(c[1].path.rsplit("/", 1)[1], dict(c[1].query)) for c in deletes] == [
+        (chore, {"apply_to": "one"})
+    ]
+
+
+async def test_delete_several_days_of_a_chore(hass: HomeAssistant, aioclient_mock, setup_integration) -> None:
+    # Neither is loaded, but the date in each id means the chore repeats.
+    uids = ["801-2026-12-01-1400", "801-2026-12-02-1400"]
+    for uid in uids:
+        aioclient_mock.delete(f"{p.FRAME}/chores/{uid}", text="")
+    entity = hass.data["entity_components"]["todo"].get_entity("todo.family_sam_chores")
+    await entity.async_delete_todo_items(uids)
+    for uid in uids:
+        sent = calls(aioclient_mock, "DELETE", f"/chores/{uid}")
+        assert len(sent) == 1 and dict(sent[0][1].query) == {"apply_to": "one"}
 
 
 async def test_rename_chore_keeps_emoji_and_stars_out(

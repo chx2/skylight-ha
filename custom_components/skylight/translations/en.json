@@ -334,6 +334,24 @@
         }
       }
     },
+    "delete_event": {
+      "name": "Delete event",
+      "description": "Permanently delete a calendar event. Events on a connected Google or iCloud calendar are deleted there too.",
+      "fields": {
+        "event_id": {
+          "name": "Event ID",
+          "description": "The event's id (the id in get_calendar, or the uid in calendar.get_events)."
+        },
+        "apply_to": {
+          "name": "Apply to",
+          "description": "For repeating events: this one, this and future, or all. Default: this one."
+        },
+        "config_entry_id": {
+          "name": "Frame",
+          "description": "Which Skylight frame to use. Only needed when several are set up."
+        }
+      }
+    },
     "set_event_assignees": {
       "name": "Set event assignees",
       "description": "Change which family members a calendar event belongs to. The calendar dialog can't show assignees, so use this.",
@@ -654,6 +672,16 @@
         }
       }
     },
+    "get_chores": {
+      "name": "Get chores and rewards",
+      "description": "Return family members with their stars, chores and rewards. Used by the Skylight chores and rewards card.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Frame",
+          "description": "Which Skylight frame to use. Only needed when several are set up."
+        }
+      }
+    },
     "create_chore": {
       "name": "Create chore",
       "description": "Add a chore (one per assignee) or an up-for-grabs chore.",
@@ -722,7 +750,7 @@
       "fields": {
         "chore_id": {
           "name": "Chore ID",
-          "description": "From a chores list's attributes."
+          "description": "The id in get_chores, or in a chores list's attributes."
         },
         "summary": {
           "name": "Summary",
@@ -742,7 +770,11 @@
         },
         "assignees": {
           "name": "Assignees",
-          "description": "Family member names or ids."
+          "description": "Family member names or ids. If it's up for grabs, turn Up for grabs off too."
+        },
+        "up_for_grabs": {
+          "name": "Up for grabs",
+          "description": "On: anyone can claim it. Off: assign it to someone with Assignees."
         },
         "reward_points": {
           "name": "Stars",
@@ -750,11 +782,11 @@
         },
         "emoji": {
           "name": "Emoji",
-          "description": "Icon."
+          "description": "Icon. Empty text removes it."
         },
         "apply_to": {
           "name": "Apply to",
-          "description": "For repeating chores."
+          "description": "For repeating chores. Needs the id of one occurrence. Default: the whole series."
         },
         "config_entry_id": {
           "name": "Frame",
@@ -772,7 +804,7 @@
         },
         "assignee": {
           "name": "Credit to",
-          "description": "Family member who gets the stars."
+          "description": "Who did it. Needed for up-for-grabs chores. Leave empty if the chore is assigned to someone."
         },
         "completed_on": {
           "name": "Completed on",
@@ -794,11 +826,11 @@
       "fields": {
         "chore_id": {
           "name": "Chore ID",
-          "description": "Chore id."
+          "description": "The id in get_chores, or in a chores list's attributes."
         },
         "apply_to": {
           "name": "Apply to",
-          "description": "For repeating chores. Default: the whole series."
+          "description": "For repeating chores. To delete only some of them, use the id of one occurrence. Default: the whole series."
         },
         "config_entry_id": {
           "name": "Frame",
@@ -869,6 +901,72 @@
         "repeatable": {
           "name": "Repeatable",
           "description": "Comes back after it's redeemed."
+        },
+        "config_entry_id": {
+          "name": "Frame",
+          "description": "Which Skylight frame to use. Only needed when several are set up."
+        }
+      }
+    },
+    "update_reward": {
+      "name": "Update reward",
+      "description": "Change a reward. Fields left out stay the same.",
+      "fields": {
+        "reward_id": {
+          "name": "Reward ID",
+          "description": "The id in get_chores."
+        },
+        "name": {
+          "name": "Name",
+          "description": "New name."
+        },
+        "points": {
+          "name": "Stars",
+          "description": "New cost in stars."
+        },
+        "description": {
+          "name": "Description",
+          "description": "New details. Empty text removes them."
+        },
+        "emoji": {
+          "name": "Emoji",
+          "description": "Icon. Empty text removes it."
+        },
+        "repeatable": {
+          "name": "Repeatable",
+          "description": "Comes back after it's redeemed."
+        },
+        "config_entry_id": {
+          "name": "Frame",
+          "description": "Which Skylight frame to use. Only needed when several are set up."
+        }
+      }
+    },
+    "redeem_reward": {
+      "name": "Redeem reward",
+      "description": "Spend a family member's stars on a reward, or undo it.",
+      "fields": {
+        "reward_id": {
+          "name": "Reward ID",
+          "description": "The id in get_chores."
+        },
+        "undo": {
+          "name": "Undo",
+          "description": "Give the stars back instead."
+        },
+        "config_entry_id": {
+          "name": "Frame",
+          "description": "Which Skylight frame to use. Only needed when several are set up."
+        }
+      }
+    },
+    "delete_reward": {
+      "name": "Delete reward",
+      "description": "Permanently delete a reward.",
+      "fields": {
+        "reward_id": {
+          "name": "Reward ID",
+          "description": "The id in get_chores."
         },
         "config_entry_id": {
           "name": "Frame",

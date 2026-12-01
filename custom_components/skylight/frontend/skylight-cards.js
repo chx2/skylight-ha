@@ -1143,6 +1143,7 @@ class SkylightCalendarCard extends SkylightBase {
       .filter-panel { gap:8px 16px; }
       #filters-toggle, .filter-name { display:none; }
       .dot { width:10px; height:10px; border-radius:50%; background:var(--c, var(--primary-color)); flex:none; }
+      .item .dot { background:conic-gradient(var(--stops)); }
       .grid { display:grid; grid-template-columns:repeat(7, minmax(0,1fr)); gap:2px; }
       .wd { text-align:center; padding:4px 0; }
       .day { display:flex; flex-direction:column; align-items:stretch; gap:2px; min-height:84px; padding:4px; border-radius:8px; text-align:left;
@@ -1152,8 +1153,8 @@ class SkylightCalendarCard extends SkylightBase {
       .day[aria-pressed="true"] { border-color:var(--primary-color); box-shadow:inset 0 0 0 1px var(--primary-color); }
       .pills { display:flex; flex-direction:column; gap:2px; min-width:0; }
       .extra { font-size:.75em; }
-      .pill { font-size:.75em; line-height:1.4; padding:0 4px; border-left:3px solid var(--c, var(--primary-color)); border-radius:3px;
-        background:var(--secondary-background-color); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+      .pill { font-size:.75em; line-height:1.4; padding:0 4px 0 7px; border-radius:3px;
+        background:linear-gradient(var(--stops)) left / 3px 100% no-repeat var(--secondary-background-color); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
       .pill:hover { filter:brightness(.92); }
       h3 { margin:16px 0 4px; font-size:1em; font-weight:500; }
       .item { border-bottom:1px solid var(--divider-color); }
@@ -1183,7 +1184,7 @@ class SkylightCalendarCard extends SkylightBase {
         .filter-group .chip, .filter-group select { min-height:44px; min-width:0; border-radius:8px; text-align:left; overflow-wrap:anywhere; }
         .day { min-height:52px; }
         .pills { flex-direction:row; flex-wrap:wrap; }
-        .pill { width:8px; height:8px; padding:0; border:0; border-radius:50%; background:var(--c, var(--primary-color)); font-size:0;
+        .pill { width:8px; height:8px; padding:0; border-radius:50%; background:conic-gradient(var(--stops)); font-size:0;
           pointer-events:none; /* too small to tap, so a tap chooses the day */ }
         .pills .extra { display:none; }
       }
@@ -1272,7 +1273,7 @@ class SkylightCalendarCard extends SkylightBase {
         .slice(0, 3)
         .map((it) => {
           const action = this._canEdit(it) ? this._editAttrs(it) : `data-open="${esc(this._itemId(it))}"`;
-          return `<span class="pill" ${action} style="--c:${this._itemColor(it)}">${esc(this._itemTitle(it))}</span>`;
+          return `<span class="pill" ${action} style="--stops:${this._itemStops(it)}">${esc(this._itemTitle(it))}</span>`;
         })
         .join("");
       const extra = list.length > 3 ? `<span class="muted extra">+${list.length - 3}</span>` : "";
@@ -1296,8 +1297,12 @@ class SkylightCalendarCard extends SkylightBase {
   _editAttrs(item) {
     return `data-edit="${item.index}" data-kind="${item.meal ? "meal" : "event"}"`;
   }
-  _itemColor(item) {
-    return item.meal ? "var(--warning-color, #ffa600)" : safeColor(item.members[0]?.color);
+  // Gradient stops that give everyone the event is for an equal, solid part.
+  _itemStops(item) {
+    const colors = item.meal ? ["var(--warning-color, #ffa600)"] : item.members.map((m) => safeColor(m.color));
+    if (!colors.length) colors.push(safeColor(null));
+    const percent = (n) => `${Number(((n * 100) / colors.length).toFixed(2))}%`;
+    return colors.map((color, i) => `${color} ${percent(i)} ${percent(i + 1)}`).join(", ");
   }
   _dayHtml(day, items) {
     const rows = items.map((item) => {
@@ -1312,7 +1317,7 @@ class SkylightCalendarCard extends SkylightBase {
           item.meal.recurring ? `<div><span class="muted">Repeats:</span> Yes</div>` : "",
           `<div class="row" style="margin-top:8px"><button class="flat" ${this._editAttrs(item)} aria-label="${esc(`Edit ${item.meal.name}`)}">Edit</button>${open}</div>`,
         ].join("");
-        return `<details class="item" id="${esc(this._itemId(item))}"><summary><span class="dot" style="--c:${this._itemColor(item)}"></span>
+        return `<details class="item" id="${esc(this._itemId(item))}"><summary><span class="dot" style="--stops:${this._itemStops(item)}"></span>
           <span class="when muted">Meal</span>${title}</summary><div class="more">${details}</div></details>`;
       }
       const { event, members } = item;
@@ -1336,7 +1341,7 @@ class SkylightCalendarCard extends SkylightBase {
           ? `<button class="flat" style="margin-top:8px" ${this._editAttrs(item)} aria-label="${esc(`Edit ${event.summary}`)}">Edit</button>`
           : `<div class="muted">This event can't be edited here.</div>`,
       ].join("");
-      return `<details class="item" id="${esc(this._itemId(item))}"><summary><span class="dot" style="--c:${this._itemColor(item)}"></span>
+      return `<details class="item" id="${esc(this._itemId(item))}"><summary><span class="dot" style="--stops:${this._itemStops(item)}"></span>
         <span class="when muted">${esc(when)}</span>${title}<span class="muted">${esc(members.map((m) => m.name).join(", "))}</span></summary>
         <div class="more">${more}</div></details>`;
     });

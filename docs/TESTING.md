@@ -56,6 +56,7 @@ Then go to `http://localhost:8765/tests/frontend/cards.html`.
 - To make the next action fail, run `failNext = "Some error"` in the browser console. Check that forms keep what you typed.
 - Add `?chores=off` or `?rewards=off` to see the chores card when a frame doesn't have them. The fake Skylight rejects a chore if it's completed with the wrong `assignee`.
 - There are 29 recipes, so the recipe card has several pages.
+- The calendar has events for nobody, one person, two people and three people. Kim's color isn't valid, so it should be gray.
 - The calendar and meal plan cards share their meals, so a change on one should show on the other.
 - Check phone width and dark mode too. The page follows your browser's dark mode setting.
 
@@ -249,6 +250,7 @@ type: custom:skylight-chores-card
 - [ ] **Chores card, adding and editing:** add `HA Test chore` for two people, then a repeating one and an up-for-grabs one. Change each field. Move one between people and up for grabs 🟡. Edit and delete a repeating chore with each of the three choices 🟡.
 - [ ] **Chores card, rewards** 🟡**:** add a 1-star reward, edit its cost, redeem it, undo it, then delete it. A reward that costs too much can't be redeemed.
 - [ ] **Chores card, settings:** try each one. With editing turned off, there are no add, edit or delete buttons. With finished items hidden, something you've just ticked can still be undone.
+- [ ] **Calendar card, colors:** find events for one person, two people, three or more, and nobody. In month view on a wide screen, each line has an equal part for each person, and is gray for nobody. The dots in the list below, in agenda view and in month view on your phone match. Compare the lines with your frame: the order of the colors may differ.
 - [ ] **Calendar card, adding events:** **Who's it for?** lists everyone on the frame. Add `HA Test 6` for two people, and an all-day `HA Test 7` lasting two days. Both show the right days and people here and on the frame. Delete them afterwards from Home Assistant's Calendar page.
 - [ ] **Calendar card, editing events** 🟡**:** add a throwaway `HA Test 8` with people, a location and notes.
   - In month view on a wide screen, click its name and change only the title. Everything else stays the same here and on the frame.

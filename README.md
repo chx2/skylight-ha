@@ -100,6 +100,7 @@ recipes_path: /family/recipes   # the dashboard view with your recipe card
 ```
 
 - **Add event** opens a form where **Who's it for?** lists your Skylight family members. Tick as many as you like, or none.
+- **Colors:** each event has the color of the person it's for. If it's for several people, its line or dot is split evenly between their colors. Events that aren't for anyone in particular are gray.
 - **To edit an event**, click it in month view. In agenda view, on a phone or with a keyboard, open the event from the list and choose **Edit**.
   - You can change its title, people, dates and times, location and notes, or make it repeat. Changing the start date moves the end date too.
   - For a repeating event, choose **This event only**, **This and future events** or **All events**. To change how often it repeats, use the Skylight app or `skylight.update_event`.

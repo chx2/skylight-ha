@@ -4,7 +4,7 @@ All notable changes to this integration are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.4.0] - 2026-11-30
+## [0.4.0] - 2026-12-01
 
 ### Added
 
@@ -21,6 +21,9 @@ All notable changes to this integration are listed here. The format follows
   events, choose which ones first. Skylight's app uses the same request. Other projects have
   seen it work for single events and whole series, but not yet for **This event only** or
   **This and future events**.
+- **Everyone's colors on the calendar card.** When an event is for several people, its
+  color line is split evenly between their colors. So are the dots in the lists and on
+  phones. Before, only one person's color was shown.
 - **Pages on the recipe card.** It shows 10 recipes at a time. Choose how many on the card,
   or set the default with `page_size`.
 - **Meal type filters on the recipe card.** Choose one or more types, or **No meal type**.

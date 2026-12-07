@@ -24,6 +24,7 @@
 <div id="add"></div>
 <div id="plan"></div>
 <div id="chores"></div>
+<div id="lists"></div>
 <pre id="log"></pre>
 <script>
   // Manual harness for the dashboard cards: a fake `hass` that records calls.
@@ -175,6 +176,40 @@
     import_recipe_from_photo: () => ({ finished: false, created_items: [] }),
     generate_recipe: () => ({ finished: true, created_items: [] }),
     create_recipe: () => ({ recipe_id: "501" }),
+    get_lists: () => ({ lists: structuredClone(window.lists) }),
+  };
+  // Lists. Changes to them answer slowly, like Skylight, to show that ticks don't wait.
+  window.lists = [
+    { id: "L1", name: "Grocery", kind: "shopping", color: "#A8D4D3", default_grocery: true, entity_id: "todo.family_grocery", items: [
+      { id: "LI1", label: "Milk", completed: false, section: "Dairy" },
+      { id: "LI2", label: "Eggs", completed: true, section: "Dairy" },
+      { id: "LI3", label: "Bananas", completed: false, section: "Produce" },
+      { id: "LI4", label: "Apples", completed: false, section: "Produce" },
+      { id: "LI5", label: "Paper towels", completed: false, section: null },
+      { id: "LI6", label: "Bread", completed: true, section: null },
+    ] },
+    { id: "L2", name: "To do", kind: "to_do", color: "not a color", default_grocery: false, entity_id: "todo.family_to_do", items: [
+      { id: "LI7", label: "Call the plumber about the kitchen sink that keeps dripping overnight", completed: false, section: null },
+      { id: "LI8", label: "Return library books", completed: false, section: null },
+    ] },
+  ];
+  const listDelay = Number(new URLSearchParams(location.search).get("list_delay") ?? 800);
+  const todoService = async (s, data, target) => {
+    await new Promise((done) => setTimeout(done, listDelay));
+    const list = window.lists.find((l) => l.entity_id === target.entity_id);
+    const ids = [].concat(data.item);
+    if (s === "update_item") {
+      const item = list.items.find((i) => i.id === data.item);
+      if (data.status) item.completed = data.status === "completed";
+      if (data.rename) item.label = data.rename;
+    } else if (s === "add_item") {
+      list.items.push({ id: `LI${100 + list.items.length}`, label: data.item, completed: false, section: null });
+    } else if (s === "remove_item") {
+      list.items = list.items.filter((i) => !ids.includes(i.id));
+    }
+    // Home Assistant updates the list's entity, which tells the card to reload.
+    window.fakeHass = { ...window.fakeHass, states: { ...window.fakeHass.states, [target.entity_id]: { state: "1", last_updated: String(Date.now()), attributes: {} } } };
+    document.querySelectorAll("skylight-lists-card").forEach((card) => (card.hass = window.fakeHass));
   };
   window.fakeHass = {
     config: { time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone },
@@ -188,12 +223,20 @@
       "todo.family_recipe_box": { state: "2", last_updated: "1", attributes: {} },
       "select.family_meal_slot": { state: "Dinner", attributes: { options: ["Breakfast", "Lunch", "Dinner"] } },
       "calendar.family_meal_plan": { state: "off", last_updated: "1", attributes: {} },
+      "todo.family_grocery": { state: "4", last_updated: "1", attributes: {} },
+      "todo.family_to_do": { state: "2", last_updated: "1", attributes: {} },
+    },
+    entities: {
+      "todo.family_recipe_box": { platform: "skylight", translation_key: "recipe_box", device_id: "D1" },
+      "todo.family_grocery": { platform: "skylight", translation_key: null, device_id: "D1" },
+      "todo.family_to_do": { platform: "skylight", translation_key: null, device_id: "D1" },
     },
     callWS: async (msg) => { calls.push(["ws", msg]); log("ws", msg);
       if (msg.type === "calendar/event/delete") window.meals = window.meals.filter((m) => m.id !== msg.uid);
       return msg.type === "todo/item/list" ? { items: recipes } : null; },
     callService: async (d, s, data, t, n, r) => { calls.push(["service", d, s, data, r]); log("service", d, s, data);
-      if (window.failNext && !["get_calendar", "get_chores", "list_recipes"].includes(s)) { const message = window.failNext; window.failNext = null; throw new Error(message); }
+      if (window.failNext && !["get_calendar", "get_chores", "get_lists", "list_recipes"].includes(s)) { const message = window.failNext; window.failNext = null; throw new Error(message); }
+      if (d === "todo") return todoService(s, data, t);
       const response = responses[s]?.(data) ?? {};
       return r ? { response } : undefined;
     },
@@ -217,7 +260,7 @@
   p.setConfig({ entity: "calendar.family_meal_plan", recipe_entity: "todo.family_recipe_box", meal_slot_entity: "select.family_meal_slot" });
   p.hass = fakeHass;
   document.getElementById("plan").appendChild(p);
-  for (const [id, tag] of [["calendar", "skylight-calendar-card"], ["add", "skylight-add-recipe-card"], ["chores", "skylight-chores-card"]]) {
+  for (const [id, tag] of [["calendar", "skylight-calendar-card"], ["add", "skylight-add-recipe-card"], ["chores", "skylight-chores-card"], ["lists", "skylight-lists-card"]]) {
     const card = document.createElement(tag);
     card.setConfig({});
     card.hass = fakeHass;

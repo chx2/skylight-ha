@@ -601,18 +601,29 @@ def parse_lists(doc: Any) -> list[SkylightList]:
     return out
 
 
+def _list_item(raw: dict) -> ListItem:
+    attrs = raw.get("attributes") or {}
+    return ListItem(
+        id=str(raw.get("id")),
+        label=attrs.get("label") or "",
+        completed=str(attrs.get("status") or "") == "completed",
+        position=float(attrs.get("position") or 0),
+        section=attrs.get("section"),
+    )
+
+
 def parse_list_items(doc: Any) -> list[ListItem]:
-    out = []
-    for inc in _included(doc, "list_item"):
-        attrs = inc.get("attributes") or {}
-        out.append(
-            ListItem(
-                id=str(inc.get("id")),
-                label=attrs.get("label") or "",
-                completed=str(attrs.get("status") or "") == "completed",
-                position=float(attrs.get("position") or 0),
-                section=attrs.get("section"),
-            )
-        )
+    out = [_list_item(inc) for inc in _included(doc, "list_item")]
     out.sort(key=lambda i: i.position)
     return out
+
+
+def parse_new_list_item(doc: Any) -> ListItem | None:
+    """The item in the reply to adding one, or None if the reply isn't one.
+
+    UNVERIFIED: what Skylight sends back after adding an item hasn't been seen live.
+    """
+    for raw in _data(doc):
+        if raw.get("id") and raw.get("type") in (None, "list_item"):
+            return _list_item(raw)
+    return None

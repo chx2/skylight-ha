@@ -544,6 +544,29 @@ async def test_get_chores_says_when_they_didnt_load(
     assert [m["stars"] for m in resp["members"]] == [None, None]
 
 
+async def test_get_lists(hass: HomeAssistant, aioclient_mock, setup_integration) -> None:
+    before = len(aioclient_mock.mock_calls)
+    resp = await _call(hass, "get_lists", {})
+    assert resp == {
+        "lists": [
+            {
+                "id": "L1",
+                "name": "Grocery",
+                "kind": "shopping",
+                "color": None,
+                "default_grocery": False,
+                "entity_id": "todo.family_grocery",
+                "items": [
+                    {"id": "LI1", "label": "Milk", "completed": False, "section": None},
+                    {"id": "LI2", "label": "Eggs", "completed": True, "section": None},
+                ],
+            }
+        ]
+    }
+    # It's all loaded already, so nothing was requested.
+    assert len(aioclient_mock.mock_calls) == before
+
+
 def test_chores_say_whether_they_repeat() -> None:
     def recurring(chore_id: str, **attributes) -> bool:
         return parse_chores({"data": [{"id": chore_id, "attributes": attributes}]})[0].recurring

@@ -56,6 +56,7 @@ Then go to `http://localhost:8765/tests/frontend/cards.html`.
 - To make the next action fail, run `failNext = "Some error"` in the browser console. Check that forms keep what you typed.
 - Add `?chores=off` or `?rewards=off` to see the chores card when a frame doesn't have them. The fake Skylight rejects a chore if it's completed with the wrong `assignee`.
 - There are 29 recipes, so the recipe card has several pages.
+- Changes on the lists card take 0.8 seconds in the fake Skylight, so you can see ticks show before it answers. Add `?list_delay=3000` to make it slower. The To do list's color isn't valid, so its dot should be gray.
 - The calendar has events for nobody, one person, two people and three people. Kim's color isn't valid, so it should be gray.
 - The calendar and meal plan cards share their meals, so a change on one should show on the other.
 - Check phone width and dark mode too. The page follows your browser's dark mode setting.
@@ -201,6 +202,8 @@ For 6.1 to 6.4, **write down the `status` value in the response**. If a job neve
 | 7.14 | `skylight.update_chore` on a one-off chore with `up_for_grabs: true`, then `up_for_grabs: false` and `assignees` | It moves to up for grabs, then to that person | ✅ for the first, 🟡 for the second |
 | 7.15 | `skylight.complete_chore` on an assigned chore without `assignee`, then on an up-for-grabs chore with `assignee` | Both are done, and the stars go to the right people | ✅ seen in other projects |
 | 7.16 | On a person's chores to-do list, delete one day of a repeating `HA Test` chore. Then tick another day and remove completed items. **Other completed chores on that list are removed too**, so use a list where that's OK | Only those two days go. **The other days remain**, and the stars don't change | 🟡 |
+| 7.17 | On the lists card, tick five grocery items as fast as you can, then untick two | Every tap shows at once. Within about 5 seconds the frame matches, and the card doesn't flip any back | ✅ ticking; the quick display is new |
+| 7.18 | On the lists card, add `HA Test item`, rename it, then delete it | It shows faded at once, then normally. Each change shows on the frame | ✅ add, rename, delete; 🟡 whether Skylight's reply to adding includes the new item (if not, it shows after the reload) |
 
 Other projects report three rules for chores, and Skylight's web app follows the first two:
 
@@ -269,7 +272,8 @@ type: custom:skylight-chores-card
 - [ ] **Calendar card, filters on a phone:** tap **Filters** and choose a person, a meal category and a calendar. The filters stay open while you choose. Tap **Filters** again: they close, and the button shows your choices. **Clear** clears them.
 - [ ] **Calendar card, filters:** try each person, **Unassigned**, **Meal plan** and a connected calendar. Reload the page: your filters are still set.
 - [ ] **Calendar card, meals:** try one meal category, then several. The list matches the categories on your frame, including any you've added. Turn off **Meal plan**: the categories are hidden. Reload the page: your choices are still set.
-- [ ] **Card picker:** under **By card**, all five cards have previews. Under **By entity**, chores, rewards and stars suggest the chores and rewards card, the Recipe Box suggests the recipe and add recipe cards, the meal plan calendar suggests the meal plan card, and your other Skylight calendars suggest the calendar card.
+- [ ] **Lists card:** with several lists, switch between them. Tick and untick items, open **Done**, use **Delete done items**, and turn off **Show done items** (ticked items stay until the page reloads). With **Allow adding, renaming and deleting** off, only ticking is possible.
+- [ ] **Card picker:** under **By card**, all six cards have previews. Under **By entity**, each Skylight list suggests the lists card, chores, rewards and stars suggest the chores and rewards card, the Recipe Box suggests the recipe and add recipe cards, the meal plan calendar suggests the meal plan card, and your other Skylight calendars suggest the calendar card.
 - [ ] **Visual editors:** open each card's editor. Opening it doesn't change its YAML. The calendar's lists show your family members and meal categories. Change each setting, save the card and reload the page.
 - [ ] **Visual editors, existing YAML:** edit an add recipe card that has `sidekick: false`. It shows **Never show**, and changing only the title keeps `sidekick: false`.
 - [ ] **Calendar card, dates:** go forward six months. Events there still load.

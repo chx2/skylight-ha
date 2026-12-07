@@ -42,12 +42,16 @@ class SkylightEntity(CoordinatorEntity):
     def frame_id(self) -> str:
         return self.runtime.frame_id
 
-    async def _call(self, what: str, awaitable: Awaitable[Any], *refresh) -> Any:
-        """Run an API call, turn failures into readable errors, then refresh."""
+    async def _call_only(self, what: str, awaitable: Awaitable[Any]) -> Any:
+        """Run an API call and turn failures into readable errors."""
         try:
-            result = await awaitable
+            return await awaitable
         except SkylightError as err:
             raise HomeAssistantError(f"Skylight couldn't {what}: {err}") from err
+
+    async def _call(self, what: str, awaitable: Awaitable[Any], *refresh) -> Any:
+        """Run an API call, turn failures into readable errors, then refresh."""
+        result = await self._call_only(what, awaitable)
         for coordinator in refresh or (self.coordinator,):
             await coordinator.async_request_refresh()
         return result

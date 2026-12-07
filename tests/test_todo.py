@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.util import dt as dt_util
 import pytest
+from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
+from custom_components.skylight.const import LIST_REFRESH_DELAY
 from custom_components.skylight.todo import parse_reward_summary
 
 from . import payloads as p
@@ -185,6 +189,105 @@ async def test_list_items(hass: HomeAssistant, aioclient_mock, setup_integration
     }
     await _todo(hass, "add_item", "todo.family_grocery", item="Bread")
     assert calls(aioclient_mock, "POST", "/lists/L1/list_items")[0][2] == {"label": "Bread"}
+
+
+async def _after_list_delay(hass: HomeAssistant) -> None:
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=LIST_REFRESH_DELAY + 1))
+    await hass.async_block_till_done()
+
+
+async def test_list_tick_shows_at_once_and_reloads_one_list(
+    hass: HomeAssistant, aioclient_mock, setup_integration
+) -> None:
+    aioclient_mock.put(f"{p.FRAME}/lists/L1/list_items/LI1", json={})
+    aioclient_mock.put(f"{p.FRAME}/lists/L1/list_items/LI2", json={})
+    lists_before = len(calls(aioclient_mock, "GET", "/lists"))
+    list_before = len(calls(aioclient_mock, "GET", "/lists/L1"))
+    await _todo(hass, "update_item", "todo.family_grocery", item="LI1", status="completed")
+    await _todo(hass, "update_item", "todo.family_grocery", item="LI2", status="needs_action")
+    # Shown straight away, without reloading anything.
+    assert hass.states.get("todo.family_grocery").state == "1"
+    assert {i["uid"]: i["status"] for i in await _items(hass, "todo.family_grocery")} == {
+        "LI1": "completed",
+        "LI2": "needs_action",
+    }
+    assert len(calls(aioclient_mock, "GET", "/lists/L1")) == list_before
+    # A few seconds later, only that list is reloaded, once for both ticks.
+    await _after_list_delay(hass)
+    assert len(calls(aioclient_mock, "GET", "/lists/L1")) == list_before + 1
+    assert len(calls(aioclient_mock, "GET", "/lists")) == lists_before
+    # The fake Skylight didn't keep the ticks, so the reload shows its items again.
+    assert {i["uid"]: i["status"] for i in await _items(hass, "todo.family_grocery")} == {
+        "LI1": "needs_action",
+        "LI2": "completed",
+    }
+
+
+async def test_list_rename_and_delete_show_at_once(
+    hass: HomeAssistant, aioclient_mock, setup_integration
+) -> None:
+    aioclient_mock.put(f"{p.FRAME}/lists/L1/list_items/LI1", json={})
+    aioclient_mock.delete(f"{p.FRAME}/lists/L1/list_items/LI2", status=204)
+    await _todo(hass, "update_item", "todo.family_grocery", item="LI1", rename="Oat milk")
+    await _todo(hass, "remove_item", "todo.family_grocery", item=["LI2"])
+    assert [(i["uid"], i["summary"]) for i in await _items(hass, "todo.family_grocery")] == [
+        ("LI1", "Oat milk")
+    ]
+
+
+async def test_list_add_uses_skylights_reply(hass: HomeAssistant, aioclient_mock, setup_integration) -> None:
+    aioclient_mock.post(
+        f"{p.FRAME}/lists/L1/list_items",
+        json={
+            "data": {"id": "LI9", "type": "list_item", "attributes": {"label": "Bread", "status": "pending"}}
+        },
+    )
+    await _todo(hass, "add_item", "todo.family_grocery", item="Bread")
+    items = await _items(hass, "todo.family_grocery")
+    assert [(i["uid"], i["summary"]) for i in items][-1] == ("LI9", "Bread")
+    assert hass.states.get("todo.family_grocery").state == "2"
+
+
+async def test_list_add_without_a_reply_waits_for_the_reload(
+    hass: HomeAssistant, aioclient_mock, setup_integration
+) -> None:
+    aioclient_mock.post(f"{p.FRAME}/lists/L1/list_items", json={})
+    list_before = len(calls(aioclient_mock, "GET", "/lists/L1"))
+    await _todo(hass, "add_item", "todo.family_grocery", item="Bread")
+    assert len(await _items(hass, "todo.family_grocery")) == 2
+    await _after_list_delay(hass)
+    assert len(calls(aioclient_mock, "GET", "/lists/L1")) == list_before + 1
+
+
+async def test_list_tick_that_fails_changes_nothing(
+    hass: HomeAssistant, aioclient_mock, setup_integration
+) -> None:
+    aioclient_mock.put(f"{p.FRAME}/lists/L1/list_items/LI1", status=500, text="nope")
+    with pytest.raises(HomeAssistantError, match="couldn't update the item"):
+        await _todo(hass, "update_item", "todo.family_grocery", item="LI1", status="completed")
+    assert hass.states.get("todo.family_grocery").state == "1"
+
+
+async def test_list_reload_that_fails_keeps_the_items(
+    hass: HomeAssistant, aioclient_mock, setup_integration
+) -> None:
+    aioclient_mock.put(f"{p.FRAME}/lists/L1/list_items/LI1", json={})
+    await _todo(hass, "update_item", "todo.family_grocery", item="LI1", status="completed")
+    aioclient_mock.clear_requests()
+    aioclient_mock.get(f"{p.FRAME}/lists/L1", status=500, text="nope")
+    await _after_list_delay(hass)
+    assert hass.states.get("todo.family_grocery").state == "0"
+
+
+async def test_list_reload_is_cancelled_on_unload(
+    hass: HomeAssistant, aioclient_mock, setup_integration
+) -> None:
+    aioclient_mock.put(f"{p.FRAME}/lists/L1/list_items/LI1", json={})
+    await _todo(hass, "update_item", "todo.family_grocery", item="LI1", status="completed")
+    assert await hass.config_entries.async_unload(setup_integration.entry_id)
+    before = len(calls(aioclient_mock, "GET", "/lists/L1"))
+    await _after_list_delay(hass)
+    assert len(calls(aioclient_mock, "GET", "/lists/L1")) == before
 
 
 async def test_task_box_tick_is_ignored(hass: HomeAssistant, aioclient_mock, setup_integration) -> None:

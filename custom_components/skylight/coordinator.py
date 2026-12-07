@@ -8,8 +8,9 @@ from datetime import timedelta
 import logging
 from typing import TYPE_CHECKING, Any, Generic, TypeVar
 
-from homeassistant.core import HomeAssistant
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
@@ -19,6 +20,7 @@ from .const import (
     CALENDAR_DAYS_BACK,
     CHORES_DAYS_AHEAD,
     DOMAIN,
+    LIST_REFRESH_DELAY,
     MEALS_DAYS_AHEAD,
     MEALS_DAYS_BACK,
 )
@@ -183,6 +185,60 @@ class FamilyCoordinator(SkylightCoordinator[FamilyData]):
 
 
 class ListsCoordinator(SkylightCoordinator[dict[str, SkylightList]]):
+    """All lists. Changes show at once, and only the changed list is reloaded.
+
+    Reloading every list after each tick made ticking slow, and Home Assistant's
+    refresh cooldown could hide a second tick for several seconds.
+    """
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._list_timers: dict[str, CALLBACK_TYPE] = {}
+
+    def get_list(self, list_id: str) -> SkylightList | None:
+        return (self.data or {}).get(list_id)
+
+    def changed_locally(self, list_id: str) -> None:
+        """Show a change already made to the loaded data, then reload that list soon."""
+        self.async_update_listeners()
+        self.schedule_list_refresh(list_id)
+
+    def schedule_list_refresh(self, list_id: str, delay: float = LIST_REFRESH_DELAY) -> None:
+        """Reload one list after ``delay`` seconds; another change restarts the wait."""
+        if cancel := self._list_timers.pop(list_id, None):
+            cancel()
+
+        @callback
+        def _start(_now: Any) -> None:
+            self._list_timers.pop(list_id, None)
+            self.hass.async_create_background_task(
+                self.async_refresh_list(list_id), f"{self.name} list {list_id}"
+            )
+
+        self._list_timers[list_id] = async_call_later(self.hass, delay, _start)
+
+    def cancel_list_refreshes(self) -> None:
+        for cancel in self._list_timers.values():
+            cancel()
+        self._list_timers.clear()
+
+    async def async_shutdown(self) -> None:
+        self.cancel_list_refreshes()
+        await super().async_shutdown()
+
+    async def async_refresh_list(self, list_id: str) -> None:
+        """Reload one list's items. A failure keeps what's shown."""
+        try:
+            doc = await self.api.get_list(self.frame_id, list_id)
+        except SkylightError as err:
+            _LOGGER.debug("Skylight list %s reload failed: %s", list_id, err)
+            return
+        lst = self.get_list(list_id)
+        if lst is None:
+            return
+        lst.items = parse_list_items(doc)
+        self.async_update_listeners()
+
     async def _fetch(self) -> dict[str, SkylightList]:
         lists = parse_lists(await self.api.get_lists(self.frame_id))
 

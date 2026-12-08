@@ -54,6 +54,8 @@ CALENDAR_DAYS_AHEAD: Final = 60
 MEALS_DAYS_BACK: Final = 7
 MEALS_DAYS_AHEAD: Final = 28
 CHORES_DAYS_AHEAD: Final = 7
+# After a list changes, wait this long for more changes, then reload just that list.
+LIST_REFRESH_DELAY: Final = 3.0
 
 # Chores: a finished chore is "complete"; list items use "completed".
 CHORE_STATUS_COMPLETE: Final = "complete"

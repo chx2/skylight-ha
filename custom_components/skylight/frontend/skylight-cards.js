@@ -34,6 +34,11 @@
  *   show_completed: true
  *   allow_editing: true                    # false only allows ticking and redeeming
  *
+ *   type: custom:skylight-lists-card       # everything below is optional
+ *   lists: [todo.family_grocery]           # which lists, by entity or name (default: all)
+ *   show_completed: true                   # false hides done items
+ *   allow_editing: true                    # false only allows ticking
+ *
  * All of them accept title, and config_entry_id when several frames are set up.
  */
 
@@ -2467,6 +2472,386 @@ class SkylightAddRecipeCard extends SkylightBase {
   }
 }
 
+// ── Lists card ───────────────────────────────────────────────────────────
+
+// Skylight's lists have no translation key; all its other to-do lists do.
+const listEntities = (hass) =>
+  Object.keys(hass.entities || {}).filter((id) => {
+    const entity = hass.entities[id];
+    return entity.platform === "skylight" && !entity.translation_key && id.startsWith("todo.");
+  });
+// How long an item added on the card is shown while Skylight catches up.
+const ADDED_KEEP_MS = 20 * 1000;
+
+class SkylightListsCard extends SkylightBase {
+  static needsEntity = false;
+  constructor() {
+    super();
+    this._data = null;
+    this._loadError = null;
+    this._request = 0;
+    this._stamp = null;
+    this._chosen = null; // id of the list shown; null until one is chosen on the card
+    // Changes show on the card at once, before Skylight has them:
+    this._ticks = new Map(); // item id -> { completed, sent, at }
+    this._added = []; // { key, listId, label, sent, at, known }
+    this._removed = new Set(); // ids being deleted
+    this._recent = new Set(); // ticked here, so still shown (and undoable) when done ones are hidden
+    this._editing = null; // id of the item being renamed
+    this._addKey = 0;
+  }
+  static getStubConfig() {
+    return {};
+  }
+  connectedCallback() {
+    this._timer = setInterval(() => {
+      if (!document.hidden) this._load();
+    }, REFRESH_MS);
+    if (this._hass && this._data) this._load();
+  }
+  disconnectedCallback() {
+    clearInterval(this._timer);
+    clearTimeout(this._soon);
+  }
+  set hass(hass) {
+    const first = !this._hass;
+    this._hass = hass;
+    if (first || hass.entities !== this._entities) {
+      this._entities = hass.entities;
+      this._watched = listEntities(hass);
+    }
+    const stamp = this._watched.map((id) => hass.states[id]?.last_updated).join();
+    if (!first && stamp === this._stamp) return;
+    this._stamp = stamp;
+    clearTimeout(this._soon);
+    if (first) this._load();
+    else this._soon = setTimeout(() => this._load(), 200);
+  }
+  // Home Assistant already has all of this, so it doesn't send a request to Skylight.
+  async _load() {
+    if (!this._hass || !this._config) return;
+    const request = ++this._request;
+    try {
+      const res = await this._service("get_lists", {}, true);
+      if (request !== this._request) return; // a newer load is on its way
+      this._data = { lists: res.response?.lists || [] };
+      this._loadError = null;
+      this._settle();
+    } catch (err) {
+      if (request !== this._request) return;
+      this._loadError = `Couldn't load lists: ${err?.message || err}`;
+    }
+    this._render();
+  }
+  // Stop showing a change once Skylight's data has it.
+  _settle() {
+    const now = Date.now();
+    const items = new Map();
+    for (const list of this._data.lists) for (const item of list.items) items.set(item.id, item);
+    for (const [id, tick] of this._ticks) {
+      const item = items.get(id);
+      if (!item || (tick.sent && (item.completed === tick.completed || now - tick.at > ADDED_KEEP_MS))) this._ticks.delete(id);
+    }
+    for (const id of this._removed) if (!items.has(id)) this._removed.delete(id);
+    const claimed = new Set();
+    this._added = this._added.filter((added) => {
+      const list = this._data.lists.find((l) => l.id === added.listId);
+      const found = list?.items.find((i) => !added.known.has(i.id) && !claimed.has(i.id) && i.label === added.label);
+      if (found) {
+        claimed.add(found.id);
+        return false;
+      }
+      return Boolean(list) && !(added.sent && now - added.at > ADDED_KEEP_MS);
+    });
+  }
+  _canEdit() {
+    return this._config.allow_editing !== false;
+  }
+  // The lists this card is for, in the order its settings give.
+  _lists() {
+    const all = this._data.lists;
+    const wanted = [].concat(this._config.lists || []).map(String);
+    if (!wanted.length) return all;
+    const matches = (list, w) => w === list.entity_id || w === list.id || w.toLowerCase() === list.name.toLowerCase();
+    const found = wanted.map((w) => all.find((list) => matches(list, w))).filter(Boolean);
+    return found.filter((list, i) => found.indexOf(list) === i);
+  }
+  _active() {
+    const lists = this._lists();
+    return lists.find((list) => list.id === this._chosen) || lists[0];
+  }
+  // A list's items as they'll be once Skylight has the changes made here.
+  _items(list) {
+    const items = list.items
+      .filter((item) => !this._removed.has(item.id))
+      .map((item) => (this._ticks.has(item.id) ? { ...item, completed: this._ticks.get(item.id).completed } : item));
+    const adding = this._added
+      .filter((added) => added.listId === list.id)
+      .map((added) => ({ id: added.key, label: added.label, completed: false, section: null, adding: true }));
+    return [...items, ...adding];
+  }
+  _formKey() {
+    return `list:${this._data ? this._active()?.id : ""}`;
+  }
+  _render() {
+    if (!this._config) return;
+    let body;
+    if (!this._data) body = this._loadError ? "" : `<p class="muted">Loading…</p>`;
+    else body = this._browseHtml();
+    const error = this._loadError
+      ? `<div class="error" role="alert">${esc(this._loadError)}</div><button class="flat" id="retry">Try again</button>`
+      : "";
+    const painted = this._paint(`<style>${BASE_CSS}
+      .grow { flex:1; min-width:120px; }
+      .bar { margin-bottom:8px; }
+      .dot { width:10px; height:10px; border-radius:50%; background:var(--c, var(--primary-color)); flex:none; }
+      .count { color:var(--secondary-text-color); font-size:.85em; }
+      .add { margin:4px 0 8px; flex-wrap:nowrap; }
+      .add input { flex:1; min-width:0; }
+      .section { margin:14px 0 2px; font-size:.85em; font-weight:500; text-transform:uppercase; letter-spacing:.04em; color:var(--secondary-text-color); }
+      .item { display:flex; align-items:center; gap:12px; min-height:48px; border-bottom:1px solid var(--divider-color); }
+      .item .what { flex:1; min-width:0; overflow-wrap:anywhere; padding:8px 0; cursor:pointer; }
+      .item.done .what { text-decoration:line-through; color:var(--secondary-text-color); }
+      .item.adding { opacity:.6; }
+      .item.adding .what { cursor:default; }
+      .tick { flex:none; display:grid; place-items:center; width:28px; height:28px; min-height:0; padding:0; border-radius:6px;
+        background:transparent; border:2px solid var(--primary-color); color:transparent; font-size:1em;
+        box-sizing:content-box; background-clip:padding-box; outline-offset:8px; margin:0 2px; }
+      .tick[aria-checked="true"] { background:var(--primary-color); color:var(--text-primary-color, #fff); }
+      button.edit { flex:none; padding:4px 8px; min-height:36px; border:none; color:var(--secondary-text-color); font-size:.9em; }
+      form.item { flex-wrap:wrap; padding:8px 0; gap:8px; }
+      form.item input { flex:1 1 100%; min-width:0; }
+      details.done { margin-top:12px; }
+      details.done summary { cursor:pointer; padding:8px 0; color:var(--secondary-text-color); list-style-position:inside; }
+      .clear { margin-top:8px; }
+      [hidden] { display:none !important; }
+    </style><ha-card>${this._headerHtml()}${this._message()}${error}${body}</ha-card>`);
+    if (painted) this._bind();
+  }
+  _headerHtml() {
+    const lists = this._data ? this._lists() : [];
+    const active = this._data && this._active();
+    const title = esc(this._config.title || (lists.length === 1 ? active.name : "Lists"));
+    const chips =
+      lists.length > 1
+        ? `<div class="row bar" role="group" aria-label="List">${lists
+            .map((list) => {
+              const left = this._items(list).filter((item) => !item.completed).length;
+              return `<button class="chip" id="list-${esc(list.id)}" data-list="${esc(list.id)}" aria-pressed="${list === active}">
+                <span class="dot" style="--c:${safeColor(list.color)}"></span>${esc(list.name)}<span class="count">${left}</span></button>`;
+            })
+            .join("")}</div>`
+        : "";
+    return `<h2>${title}</h2>${chips}`;
+  }
+  _browseHtml() {
+    const lists = this._lists();
+    if (!this._data.lists.length) return `<p class="muted">There are no lists on this frame yet.</p>`;
+    if (!lists.length) return `<p class="muted">No list on this frame matches the lists in this card's settings.</p>`;
+    const list = this._active();
+    const items = this._items(list);
+    const canChange = Boolean(list.entity_id);
+    const showDone = this._config.show_completed !== false;
+    const todo = items.filter((item) => !item.completed);
+    const done = items.filter((item) => item.completed);
+    // Ticked here with done items hidden: keep them in place, so a mistake can be undone.
+    const open = showDone ? todo : items.filter((item) => !item.completed || this._recent.has(item.id));
+    const add =
+      this._canEdit() && canChange
+        ? `<form class="row add" id="add-form"><input id="add-text" autocomplete="off" enterkeyhint="done" required
+            placeholder="${esc(`Add to ${list.name}`)}" aria-label="${esc(`Add to ${list.name}`)}"><button type="submit">Add</button></form>`
+        : "";
+    const note = canChange ? "" : `<p class="muted">Home Assistant hasn't added this list yet, so it can't be changed here.</p>`;
+    const rows = this._sectionsHtml(list, open) || `<p class="muted">${done.length ? "All done." : "Nothing on this list."}</p>`;
+    const doneHtml =
+      showDone && done.length
+        ? `<details class="done" id="done-${esc(list.id)}"><summary>Done (${done.length})</summary>${done
+            .map((item) => this._itemHtml(list, item))
+            .join("")}${
+            this._canEdit() && canChange
+              ? `<button class="flat clear" id="clear" ${this._busy ? "disabled" : ""}>Delete done items</button>`
+              : ""
+          }</details>`
+        : "";
+    return `${note}${add}${rows}${doneHtml}`;
+  }
+  // Items in Skylight's order, under their section's name.
+  _sectionsHtml(list, items) {
+    const order = [];
+    const by = new Map();
+    for (const item of items) {
+      const name = item.section || "";
+      if (!by.has(name)) {
+        by.set(name, []);
+        order.push(name);
+      }
+      by.get(name).push(item);
+    }
+    // Items without a section first.
+    order.sort((a, b) => (a === "" ? -1 : b === "" ? 1 : 0));
+    return order
+      .map((name) => `${name ? `<h3 class="section">${esc(name)}</h3>` : ""}${by.get(name).map((item) => this._itemHtml(list, item)).join("")}`)
+      .join("");
+  }
+  _itemHtml(list, item) {
+    if (this._editing === item.id && !item.adding) {
+      const off = this._busy ? "disabled" : "";
+      return `<form class="item" id="edit-form"><input id="edit-text" value="${esc(item.label)}" required aria-label="Item">
+        <button type="submit" ${off}>${this._busy ? "Saving…" : "Save"}</button>
+        <button type="button" class="flat" id="edit-cancel" ${off}>Cancel</button>
+        <button type="button" class="danger" id="edit-delete" ${off}>Delete</button></form>`;
+    }
+    const canChange = Boolean(list.entity_id) && !item.adding;
+    return `<div class="item ${item.completed ? "done" : ""} ${item.adding ? "adding" : ""}">
+      <button class="tick" id="tick-${esc(item.id)}" data-tick="${esc(item.id)}" role="checkbox" aria-checked="${Boolean(item.completed)}"
+        aria-label="${esc(item.label)}" ${canChange ? "" : "disabled"}>✓</button>
+      <span class="what" ${canChange ? `data-tick="${esc(item.id)}"` : ""}>${esc(item.label)}</span>
+      ${
+        this._canEdit() && canChange
+          ? `<button class="flat edit" id="edit-${esc(item.id)}" data-edit="${esc(item.id)}" aria-label="${esc(`Edit ${item.label}`)}">Edit</button>`
+          : ""
+      }</div>`;
+  }
+  _bind() {
+    const $ = (id) => this.shadowRoot.getElementById(id);
+    const on = (id, fn) => $(id)?.addEventListener("click", fn);
+    const all = (selector, fn) => this.shadowRoot.querySelectorAll(selector).forEach((el) => el.addEventListener("click", () => fn(el)));
+    on("retry", () => this._load());
+    if (!this._data) return;
+    const list = this._active();
+    const item = (id) => list && this._items(list).find((i) => i.id === id);
+    all("[data-list]", (el) => {
+      this._chosen = el.dataset.list;
+      this._editing = null;
+      this._msg = null;
+      this._render();
+    });
+    all("[data-tick]", (el) => {
+      const found = item(el.dataset.tick);
+      if (found && !found.adding) this._tick(list, found);
+    });
+    all("[data-edit]", (el) => {
+      this._editing = el.dataset.edit;
+      this._msg = null;
+      this._render();
+      const input = $("edit-text");
+      input?.focus();
+      input?.select();
+    });
+    $("add-form")?.addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      const input = $("add-text");
+      const label = input.value.trim();
+      input.value = "";
+      if (label) this._add(list, label);
+    });
+    const editForm = $("edit-form");
+    if (editForm) {
+      const editing = item(this._editing);
+      editForm.addEventListener("submit", (ev) => {
+        ev.preventDefault();
+        this._rename(list, editing, $("edit-text").value.trim());
+      });
+      editForm.addEventListener("keydown", (ev) => {
+        if (ev.key === "Escape") this._stopEditing();
+      });
+      on("edit-cancel", () => this._stopEditing());
+      on("edit-delete", () => this._delete(list, editing));
+    }
+    on("clear", () => this._clearDone(list));
+  }
+  _stopEditing() {
+    this._editing = null;
+    this._render();
+  }
+  _todo(list, service, data) {
+    return this._hass.callService("todo", service, data, { entity_id: list.entity_id }, false);
+  }
+  _fail(what, err) {
+    this._msg = { ok: false, text: `${what}: ${err?.message || err}` };
+    this._render();
+  }
+  // Ticks don't wait for each other or for Skylight, so several can be made quickly.
+  _tick(list, item) {
+    const completed = !item.completed;
+    const tick = { completed, sent: false, at: Date.now() };
+    this._ticks.set(item.id, tick);
+    if (completed) this._recent.add(item.id);
+    this._msg = null;
+    this._render();
+    this._todo(list, "update_item", { item: item.id, status: completed ? "completed" : "needs_action" }).then(
+      () => {
+        tick.sent = true;
+        tick.at = Date.now();
+        this._load();
+      },
+      (err) => {
+        if (this._ticks.get(item.id) === tick) this._ticks.delete(item.id);
+        this._fail(`Couldn't update "${item.label}"`, err);
+      }
+    );
+  }
+  _add(list, label) {
+    const added = { key: `adding-${++this._addKey}`, listId: list.id, label, sent: false, at: Date.now(), known: new Set(list.items.map((i) => i.id)) };
+    this._added.push(added);
+    this._msg = null;
+    this._render();
+    this._todo(list, "add_item", { item: label }).then(
+      () => {
+        added.sent = true;
+        added.at = Date.now();
+        this._load();
+      },
+      (err) => {
+        this._added = this._added.filter((a) => a !== added);
+        // Give back what was typed, unless something else has been typed since.
+        const input = this.shadowRoot.getElementById("add-text");
+        if (input && !input.value) input.value = label;
+        this._fail(`Couldn't add "${label}"`, err);
+      }
+    );
+  }
+  _rename(list, item, label) {
+    if (!item || this._busy) return;
+    if (!label || label === item.label) return this._stopEditing();
+    return this._run(null, async () => {
+      await this._todo(list, "update_item", { item: item.id, rename: label });
+      this._editing = null;
+    });
+  }
+  _delete(list, item) {
+    if (!item || this._busy) return;
+    this._removed.add(item.id);
+    this._editing = null;
+    this._msg = null;
+    this._render();
+    this._todo(list, "remove_item", { item: [item.id] }).then(
+      () => this._load(),
+      (err) => {
+        this._removed.delete(item.id);
+        this._fail(`Couldn't delete "${item.label}"`, err);
+      }
+    );
+  }
+  _clearDone(list) {
+    const done = this._items(list).filter((item) => item.completed && !item.adding);
+    if (!done.length || this._busy) return;
+    const what = done.length === 1 ? `"${done[0].label}"` : `${done.length} done items`;
+    if (!confirm(`Delete ${what} from ${list.name}? This can't be undone.`)) return;
+    this._run(null, async () => {
+      try {
+        // Only the ones shown as done here, in case something was ticked elsewhere meanwhile.
+        await this._todo(list, "remove_item", { item: done.map((item) => item.id) });
+      } catch (err) {
+        throw new Error(`Couldn't delete the done items: ${err?.message || err}`);
+      }
+    });
+  }
+  getCardSize() {
+    return 3 + Math.min(10, this._data ? this._items(this._active() || { items: [] }).length : 0);
+  }
+}
+
 // ── Visual editor ────────────────────────────────────────────────────────
 
 const text = { text: {} };
@@ -2495,6 +2880,7 @@ const FIELDS = {
   show_up_for_grabs: ["Show up-for-grabs chores"],
   show_completed: ["Show finished chores and redeemed rewards"],
   allow_editing: ["Allow adding, editing and deleting", "Turn this off to only allow ticking chores and redeeming rewards. It only changes this card, not what people can do elsewhere."],
+  lists: ["Lists to show", "Leave empty to show them all. The first one is shown at first."],
   config_entry_id: ["Frame", "Needed when you have more than one Skylight frame."],
 };
 
@@ -2550,6 +2936,23 @@ const EDITORS = {
       { name: "show_completed", selector: { boolean: {} } },
       { name: "allow_editing", selector: { boolean: {} } },
     ],
+  },
+  "skylight-lists-card": {
+    defaults: { show_completed: true, allow_editing: true },
+    labels: {
+      show_completed: ["Show done items", "Turn this off to hide them. Items ticked on the card stay until it reloads, so they can be unticked."],
+      allow_editing: ["Allow adding, renaming and deleting", "Turn this off to only allow ticking. It only changes this card, not what people can do elsewhere."],
+    },
+    schema: (hass) => {
+      const found = listEntities(hass);
+      const entity = found.length ? { include_entities: found } : { filter: { domain: "todo", integration: "skylight" } };
+      return [
+        { name: "title", selector: text },
+        { name: "lists", selector: { entity: { multiple: true, ...entity } } },
+        { name: "show_completed", selector: { boolean: {} } },
+        { name: "allow_editing", selector: { boolean: {} } },
+      ];
+    },
   },
   "skylight-add-recipe-card": {
     defaults: { sidekick: "auto" },
@@ -2710,6 +3113,7 @@ function suggestFor(type) {
       if (key === "member_rewards") return make({ default_view: "rewards" });
       return CHORE_KEYS.includes(key) ? make({}) : null;
     }
+    if (type === "skylight-lists-card") return domain === "todo" && !key ? make({ lists: [entityId] }) : null;
     if (domain === "todo" && key === "recipe_box") {
       if (type === "skylight-recipe-card") return make(recipeStub(hass, entityId));
       if (type === "skylight-add-recipe-card") return make({});
@@ -2729,6 +3133,7 @@ for (const [name, card] of [
   ["skylight-calendar-card", SkylightCalendarCard],
   ["skylight-add-recipe-card", SkylightAddRecipeCard],
   ["skylight-chores-card", SkylightChoresCard],
+  ["skylight-lists-card", SkylightListsCard],
 ]) {
   if (!customElements.get(name)) customElements.define(name, card);
 }
@@ -2765,6 +3170,12 @@ window.customCards.push(
       name: "Skylight chores and rewards",
       description: "Tick off chores, see everyone's stars and redeem rewards. Add, edit and delete them too.",
       documentationURL: `${DOCS}the-skylight-chores-and-rewards-card`,
+    },
+    {
+      type: "skylight-lists-card",
+      name: "Skylight lists",
+      description: "Grocery and to-do lists. Ticks show at once, even several in a row. Add, rename and delete items too.",
+      documentationURL: `${DOCS}the-skylight-lists-card`,
     },
   ].map((card) => ({ ...card, preview: true, getEntitySuggestion: suggestFor(card.type) }))
 );

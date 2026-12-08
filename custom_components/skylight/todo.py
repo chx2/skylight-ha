@@ -20,7 +20,7 @@ from .chore_ids import split_chore_uid
 from .const import APPLY_TO_ONE
 from .data import SkylightConfigEntry, SkylightRuntime
 from .entity import SkylightEntity
-from .models import Chore, Reward
+from .models import Chore, ListItem, Reward, parse_new_list_item
 
 PARALLEL_UPDATES = 1
 
@@ -117,11 +117,25 @@ class ListTodo(SkylightEntity, TodoListEntity):
             for i in lst.items
         ]
 
+    # Each change shows straight away and only this list is reloaded, a few seconds
+    # later, so ticking several items quickly doesn't wait on every list each time.
+
     async def async_create_todo_item(self, item: TodoItem) -> None:
-        await self._call(
-            "add the item",
-            self.api.add_list_item(self.frame_id, self.list_id, item.summary or ""),
+        label = item.summary or ""
+        reply = await self._call_only(
+            "add the item", self.api.add_list_item(self.frame_id, self.list_id, label)
         )
+        lst = self._list
+        added = parse_new_list_item(reply)
+        if lst is not None and added is not None and all(i.id != added.id for i in lst.items):
+            if not added.label:
+                added.label = label
+            if not added.position:
+                added.position = max((i.position for i in lst.items), default=0) + 1
+            lst.items.append(added)
+            lst.items.sort(key=lambda i: i.position)
+        # Without a usable reply, the item appears when the list reloads.
+        self.coordinator.changed_locally(self.list_id)
 
     async def async_update_todo_item(self, item: TodoItem) -> None:
         attrs: dict = {}
@@ -129,17 +143,33 @@ class ListTodo(SkylightEntity, TodoListEntity):
             attrs["label"] = item.summary
         if item.status is not None:
             attrs["status"] = "completed" if item.status == TodoItemStatus.COMPLETED else "pending"
-        await self._call(
+        await self._call_only(
             "update the item",
             self.api.update_list_item(self.frame_id, self.list_id, item.uid, attrs),
         )
+        if found := self._item(item.uid):
+            if "label" in attrs:
+                found.label = attrs["label"]
+            if "status" in attrs:
+                found.completed = attrs["status"] == "completed"
+        self.coordinator.changed_locally(self.list_id)
 
     async def async_delete_todo_items(self, uids: list[str]) -> None:
-        for uid in uids:
-            await self._call(
-                "delete the item",
-                self.api.delete_list_item(self.frame_id, self.list_id, uid),
-            )
+        try:
+            for uid in uids:
+                await self._call_only(
+                    "delete the item",
+                    self.api.delete_list_item(self.frame_id, self.list_id, uid),
+                )
+                if (lst := self._list) is not None:
+                    lst.items = [i for i in lst.items if i.id != uid]
+        finally:
+            # Show the ones that were deleted, even if a later one failed.
+            self.coordinator.changed_locally(self.list_id)
+
+    def _item(self, uid: str | None) -> ListItem | None:
+        lst = self._list
+        return next((i for i in lst.items if i.id == uid), None) if lst else None
 
 
 # ── Chores ──────────────────────────────────────────────────────────────

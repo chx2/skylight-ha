@@ -178,6 +178,7 @@ SERVICES = {
         "kind": ("Kind", "to_do or shopping.", False, {"select": {"options": ["to_do", "shopping"], "translation_key": "list_kind"}}),
         "color": ("Color", "Hex color like #A8D4D3.", False, TEXT),
     }),
+    "get_lists": ("Get lists", "Return the frame's lists and their items, with each list's to-do entity. Used by the Skylight lists card.", {}),
     "delete_list": ("Delete list", "Permanently delete a Skylight list and its items.", {
         "list_entity_id": ("List", "The list's to-do entity.", True, {"entity": {"domain": "todo", "integration": "skylight"}}),
     }),

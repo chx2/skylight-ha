@@ -45,6 +45,7 @@ from .data import SkylightRuntime
 from .models import (
     Chore,
     Event,
+    ListItem,
     MealSitting,
     MealSlot,
     Member,
@@ -870,6 +871,31 @@ async def _create_list(hass: HomeAssistant, call: ServiceCall) -> None:
     await rt.lists.async_request_refresh()
 
 
+async def _get_lists(hass: HomeAssistant, call: ServiceCall) -> ServiceResponse:
+    """Return what's already loaded, without sending a request to Skylight."""
+    rt = _entry_runtime(hass, call)
+    reg = er.async_get(hass)
+
+    def item_dict(i: ListItem) -> dict[str, Any]:
+        return {"id": i.id, "label": i.label, "completed": i.completed, "section": i.section}
+
+    return {
+        "lists": [
+            {
+                "id": lst.id,
+                "name": lst.name,
+                "kind": lst.kind,
+                "color": lst.color,
+                "default_grocery": lst.default_grocery,
+                # None until Home Assistant has added the list's entity.
+                "entity_id": reg.async_get_entity_id("todo", DOMAIN, f"{rt.frame_id}_list_{lst.id}"),
+                "items": [item_dict(i) for i in lst.items],
+            }
+            for lst in (rt.lists.data or {}).values()
+        ]
+    }
+
+
 async def _delete_list(hass: HomeAssistant, call: ServiceCall) -> None:
     rt = _entry_runtime(hass, call)
     list_id = _list_id_for(hass, rt, call.data["list_entity_id"])
@@ -1221,6 +1247,7 @@ SERVICES: dict[str, tuple[vol.Schema, Callable, SupportsResponse]] = {
         _create_list,
         SupportsResponse.NONE,
     ),
+    "get_lists": (vol.Schema(BASE), _get_lists, SupportsResponse.ONLY),
     "delete_list": (
         vol.Schema({**BASE, vol.Required("list_entity_id"): cv.entity_id}),
         _delete_list,

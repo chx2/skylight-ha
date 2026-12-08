@@ -4,6 +4,28 @@ All notable changes to this integration are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2026-12-07
+
+### Added
+
+- **Skylight lists card** (`custom:skylight-lists-card`), listed with the other cards when
+  you add a card:
+  - Tick items and they're ticked straight away, even several in a row. Items you add show
+    at once too, a little faded until Skylight has them.
+  - Items are grouped by their section, and done items are folded away under **Done**.
+  - Add, rename and delete items, and delete all done items at once. To only allow ticking,
+    turn off **Allow adding, renaming and deleting**.
+  - Choose which lists to show in the visual editor. With several, switch between them on
+    the card.
+- **`skylight.get_lists`** returns your lists and their items, with each list's to-do entity.
+
+### Fixed
+
+- **Ticking items on Skylight lists was slow and could seem to stall.** Each change waited
+  for every list to reload, and a second tick could take several more seconds to show.
+  Now a change shows as soon as Skylight accepts it, and only that list is reloaded a few
+  seconds later, once for several quick changes.
+
 ## [0.4.0] - 2026-12-01
 
 ### Added
@@ -219,6 +241,7 @@ commits carried the placeholder version 4.0.0, which was never tagged or release
 - Frame controls, photo uploads and the latest photo.
 - The Skylight recipes and Skylight meal plan dashboard cards.
 
+[0.5.0]: https://github.com/chx2/skylight-ha/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/chx2/skylight-ha/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/chx2/skylight-ha/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/chx2/skylight-ha/compare/v0.1.0...v0.2.0

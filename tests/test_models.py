@@ -125,3 +125,20 @@ def test_rewards_points_lists_task_box() -> None:
 )
 def test_chore_uid(uid: str, expected: tuple) -> None:
     assert tuple(split_chore_uid(uid)) == expected
+
+
+def test_parse_new_list_item() -> None:
+    item = m.parse_new_list_item(
+        {
+            "data": {
+                "id": 9,
+                "type": "list_item",
+                "attributes": {"label": "Bread", "status": "pending", "position": 3},
+            }
+        }
+    )
+    assert (item.id, item.label, item.completed, item.position) == ("9", "Bread", False, 3.0)
+    # Anything else isn't taken for the new item.
+    assert m.parse_new_list_item({}) is None
+    assert m.parse_new_list_item(None) is None
+    assert m.parse_new_list_item({"data": {"id": "L1", "type": "list"}}) is None

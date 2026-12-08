@@ -860,6 +860,16 @@
         }
       }
     },
+    "get_lists": {
+      "name": "Get lists",
+      "description": "Return the frame's lists and their items, with each list's to-do entity. Used by the Skylight lists card.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Frame",
+          "description": "Which Skylight frame to use. Only needed when several are set up."
+        }
+      }
+    },
     "delete_list": {
       "name": "Delete list",
       "description": "Permanently delete a Skylight list and its items.",

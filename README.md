@@ -309,7 +309,29 @@ allow_editing: true       # false only allows ticking and redeeming
 
 ### Lists
 
-Every Skylight list (grocery, to-do and custom lists) is a to-do list in Home Assistant. Add, tick, rename and delete items as usual. `skylight.create_list` and `skylight.delete_list` manage whole lists. The **Task Box** (`todo.family_task_box`) holds Skylight's reusable chore ideas; you can add, rename and remove them, and ticking does nothing.
+#### The Skylight lists card
+
+Use this card for your grocery, to-do and other Skylight lists. It needs no settings. You can change these in the visual editor or in YAML:
+
+```yaml
+type: custom:skylight-lists-card
+# Everything below is optional
+title: Shopping
+lists: [todo.family_grocery]   # which lists, by entity or by name; default: all
+show_completed: true           # false hides done items
+allow_editing: true            # false only allows ticking
+```
+
+- **Tap an item** (or its box) to tick it, and tap again to untick. Ticks show straight away, so you can go down the list quickly while Skylight catches up.
+- **Add** items from the box at the top. They show at once, a little faded until Skylight has them.
+- Items are grouped by their Skylight section. Done items are folded away under **Done**, where **Delete done items** clears them.
+- **Edit** renames or deletes an item.
+- With several lists, tap a list's name to switch to it. The number is how many items are left.
+- If something fails, the card says so and puts the item back as it was.
+
+#### To-do lists and actions
+
+Every Skylight list (grocery, to-do and custom lists) is a to-do list in Home Assistant. Add, tick, rename and delete items as usual. Changes show as soon as Skylight accepts them, and the list is reloaded a few seconds later. `skylight.create_list` and `skylight.delete_list` manage whole lists. `skylight.get_lists` returns every list and its items. The **Task Box** (`todo.family_task_box`) holds Skylight's reusable chore ideas; you can add, rename and remove them, and ticking does nothing.
 
 ### Frame and photos
 
@@ -493,10 +515,10 @@ All are under `skylight.` in **Developer tools → Actions**, where each field i
 | Sidekick (Plus) | `import_recipe_from_url`, `import_recipe_from_photo`, `generate_recipe`, `generate_meal_plan` |
 | Chores | `get_chores`, `create_chore`, `update_chore`, `complete_chore`, `delete_chore` |
 | Rewards | `create_reward`, `update_reward`, `redeem_reward`, `delete_reward` |
-| Lists | `create_list`, `delete_list` |
+| Lists | `get_lists`, `create_list`, `delete_list` |
 | Photos | `upload_media` |
 
-Actions marked "returns a response" in Developer tools (`get_calendar`, `get_chores`, `create_event`, `list_recipes`, the Sidekick actions, `create_recipe`, `add_recipe_to_grocery_list`) can store their result with `response_variable:` in scripts.
+Actions marked "returns a response" in Developer tools (`get_calendar`, `get_chores`, `get_lists`, `create_event`, `list_recipes`, the Sidekick actions, `create_recipe`, `add_recipe_to_grocery_list`) can store their result with `response_variable:` in scripts.
 
 ### Options
 

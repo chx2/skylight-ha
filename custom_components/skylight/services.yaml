@@ -666,6 +666,13 @@ create_list:
       selector:
         config_entry:
           integration: "skylight"
+get_lists:
+  fields:
+    config_entry_id:
+      required: false
+      selector:
+        config_entry:
+          integration: "skylight"
 delete_list:
   fields:
     list_entity_id:

@@ -4,6 +4,20 @@ All notable changes to this integration are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0] - 2026-12-26
+
+### Added
+
+- **Change a planned meal on the meal plan card.** Click a meal to rename it or swap in
+  one of your recipes. For a repeating meal, only that day changes.
+
+### Changed
+
+- **The meal plan card holds one meal per slot.** Empty slots show an **Add** tile, and
+  slots with a meal no longer offer to add another. The columns are the same width, today
+  is highlighted, and on a phone or a narrow card each day's slots are listed under it
+  instead of scrolling sideways. Press Enter to save and Escape to cancel.
+
 ## [0.5.0] - 2026-12-07
 
 ### Added
@@ -241,6 +255,7 @@ commits carried the placeholder version 4.0.0, which was never tagged or release
 - Frame controls, photo uploads and the latest photo.
 - The Skylight recipes and Skylight meal plan dashboard cards.
 
+[0.6.0]: https://github.com/chx2/skylight-ha/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/chx2/skylight-ha/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/chx2/skylight-ha/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/chx2/skylight-ha/compare/v0.2.0...v0.3.0

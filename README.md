@@ -66,7 +66,7 @@ Entity IDs below assume a frame named **Family** and a family member named **Ale
    - **Skylight calendar**: your family calendar, with filters for people and meals. Click an event or meal to edit it, choose who events are for from a dropdown, and delete events.
    - **Skylight recipes**: each recipe on its own page. Search, filter by meal type, edit and plan recipes, and add their ingredients to your grocery list.
    - **Skylight add recipe**: add a recipe from a link, a photo or a description with Sidekick, or write it yourself.
-   - **Skylight meal plan**: a week grid of meals you can add to and clear.
+   - **Skylight meal plan**: a week of meals, one per meal slot, that you can add, change and clear.
    - **Skylight chores and rewards**: tick chores, see everyone's stars and redeem rewards. You can add, edit and delete them too.
 2. **Add a to-do list card** for `todo.family_grocery` (or whatever your grocery list is called).
 3. Try it out: tick a recipe in the **Recipe Box** list. Its ingredients appear on your Skylight grocery list a moment later.
@@ -174,7 +174,7 @@ Each event's description ends with a read-only line such as **— Assigned to: A
 - `calendar.family_meal_plan` shows each planned meal as `Dinner: Tacos`, at that slot's usual time (breakfast 7:00, lunch 12:00, dinner 17:30, and so on). Slots with other names show as all-day.
 - **To plan a meal from the calendar**, create an event named `<slot>: <meal>`, for example `Lunch: Leftovers`. Without a slot prefix, a timed event uses the slot whose usual time it falls in, and an all-day event goes to Dinner. If the meal name matches a recipe in your Recipe Box, the meal is linked to it.
 - `sensor.family_dinner_today` (one per slot on **your** frame, custom slots included) shows today's meal name, or `Nothing planned`. Its attributes hold the ingredients, instructions and note, which is handy for notifications and voice assistants.
-- **The meal plan card** is the quickest way to fill a week: click **+** in a slot, type a recipe or any meal name, and click **Add**.
+- **The meal plan card** is the quickest way to fill a week: click **Add** in an empty slot, type a recipe or any meal name, and press Enter. Click a planned meal to change it, or **×** to remove it. On a phone, each day's slots are listed under it.
 - **To change a planned meal**, edit it on the [calendar card](#the-skylight-calendar-card), or use `skylight.update_meal`. Its `meal_id` is the meal's `id` in `get_calendar`.
 
 ### Recipes

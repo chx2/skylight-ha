@@ -790,7 +790,8 @@ class SkylightMealPlanCard extends SkylightBase {
     this._render();
   }
   _formKey() {
-    return this._adding ? `add:${this._adding.date}:${this._adding.slot}` : "browse";
+    const a = this._adding;
+    return a ? `add:${a.date}:${a.slot}:${a.uid || ""}` : "browse";
   }
   _eventDate(ev) {
     const s = ev.start?.date || ev.start?.dateTime || ev.start;
@@ -811,56 +812,92 @@ class SkylightMealPlanCard extends SkylightBase {
     const label = (ev, slot) => (slot ? String(ev.summary).slice(slot.length + 1).trim() : ev.summary);
     const cols = slots.length ? slots : [null];
     const today = localDate(new Date());
+    const editing = (ds, slot, uid = "") => {
+      const a = this._adding;
+      return a && a.date === ds && a.slot === slot && (a.uid || "") === uid;
+    };
+    // Each slot holds one meal: an empty slot offers to add one, a full one to change it.
     const rows = days
       .map((d) => {
         const ds = localDate(d);
+        const day = d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
         const cells = cols
           .map((slot) => {
             const evs = bySlot(ds, slot);
-            const items = evs
-              .map((ev) => `<span class="meal">${esc(label(ev, slot))}<a class="x" title="Remove" data-uid="${esc(ev.uid)}" data-rid="${esc(ev.recurrence_id || "")}">×</a></span>`)
+            const tiles = evs
+              .map((ev) => {
+                const name = label(ev, slot);
+                if (slot && editing(ds, slot, ev.uid)) return this._addForm(name);
+                const what = `${slot ? `${slot} on ` : ""}${day}`;
+                const body = slot
+                  ? `<button class="name" data-date="${ds}" data-slot="${esc(slot)}" data-uid="${esc(ev.uid)}" data-name="${esc(name)}" title="Change" aria-label="${esc(`Change ${name}, ${what}`)}">${esc(name)}</button>`
+                  : `<span class="name">${esc(name)}</span>`;
+                return `<div class="meal">${body}<button class="x" title="Remove" aria-label="${esc(`Remove ${name}, ${what}`)}" data-uid="${esc(ev.uid)}" data-rid="${esc(ev.recurrence_id || "")}">×</button></div>`;
+              })
               .join("");
-            const adding = this._adding && this._adding.date === ds && this._adding.slot === slot;
-            return `<td>${items}${adding ? this._addForm() : slot ? `<a class="add" data-date="${ds}" data-slot="${esc(slot)}">+</a>` : ""}</td>`;
+            let empty = "";
+            if (!evs.length && slot)
+              empty = editing(ds, slot)
+                ? this._addForm()
+                : `<button class="add" data-date="${ds}" data-slot="${esc(slot)}" aria-label="${esc(`Add ${slot}, ${day}`)}"><span aria-hidden="true">+</span> Add</button>`;
+            return `<td data-label="${esc(slot || "Meals")}">${tiles}${empty}</td>`;
           })
           .join("");
-        return `<tr class="${ds === today ? "today" : ""}"><th>${d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })}</th>${cells}</tr>`;
+        return `<tr class="${ds === today ? "today" : ""}"><th scope="row">${esc(day)}${ds === today ? ` <span class="badge">Today</span>` : ""}</th>${cells}</tr>`;
       })
       .join("");
-    const scrolled = this.shadowRoot.querySelector(".scroll")?.scrollLeft || 0;
     const painted = this._paint(`<style>${BASE_CSS}
-      .scroll { overflow-x:auto; }
-      table { border-collapse: collapse; width:100%; min-width: ${120 + cols.length * 120}px; }
-      th, td { border-bottom:1px solid var(--divider-color); padding:6px; text-align:left; vertical-align: top; }
-      thead th { color: var(--secondary-text-color); font-weight:500; font-size:.9em; }
+      ha-card { container-type: inline-size; }
+      table { border-collapse: collapse; width:100%; table-layout: fixed; }
+      th, td { padding:6px; text-align:left; vertical-align: middle; }
+      thead th { color: var(--secondary-text-color); font-weight:500; font-size:.85em; text-transform: uppercase; letter-spacing: .04em; padding-bottom: 8px; }
+      thead th:first-child { width: 110px; }
+      tbody tr { border-top:1px solid var(--divider-color); }
       tbody th { white-space:nowrap; font-weight:500; }
+      tr.today { background: color-mix(in srgb, var(--primary-color) 8%, transparent); }
       tr.today th { color: var(--primary-color); }
-      .meal { display:inline-flex; gap:4px; align-items:center; background: var(--secondary-background-color); border-radius:12px; padding:2px 8px; margin:2px; }
-      a { cursor:pointer; color: var(--primary-color); }
-      a.x { color: var(--secondary-text-color); padding: 0 2px; }
-      a.add { display:inline-block; padding:2px 8px; }
-      .addform { display:flex; flex-direction:column; gap:4px; }
+      .badge { display:none; }
+      .meal, .add { display:flex; align-items:center; width:100%; box-sizing:border-box; min-height:36px; border-radius:8px; }
+      .meal { background: var(--secondary-background-color); margin: 2px 0; }
+      .meal .name { flex:1; min-width:0; text-align:left; background:none; color: var(--primary-text-color); border-radius:8px;
+        padding: 6px 10px; min-height:36px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font: inherit; }
+      span.name { line-height: 24px; }
+      .meal .x { background:none; color: var(--secondary-text-color); padding: 0 10px; min-height:36px; border-radius:8px; font-size:1.1em; }
+      .meal .x:hover { color: var(--error-color, #db4437); }
+      .add { justify-content:center; gap:4px; background:none; color: var(--secondary-text-color); border: 1px dashed var(--divider-color);
+        opacity:.7; font-size:.9em; }
+      .add:hover, .add:focus-visible { opacity:1; color: var(--primary-color); border-color: var(--primary-color); }
+      .addform { display:flex; flex-direction:column; gap:6px; }
+      .addform input { width:100%; }
+      @container (max-width: 520px) {
+        thead { display:none; }
+        table, tbody, tr, th, td { display:block; width:auto; }
+        tbody tr { padding: 8px; border-radius: 8px; }
+        tbody th { padding: 2px 0 6px; }
+        .badge { display:inline; font-size:.8em; font-weight:400; }
+        td { display:grid; grid-template-columns: 80px 1fr; align-items:center; gap: 0 8px; padding: 2px 0; }
+        td::before { content: attr(data-label); grid-column:1; grid-row: 1 / span 9; color: var(--secondary-text-color); font-size:.85em; }
+        td > * { grid-column: 2; }
+      }
     </style>
     <ha-card>
       <div class="row"><h2 style="flex:1">${esc(this._config.title || "Meal plan")}</h2>
-        <button class="flat" id="prev">‹</button><button class="flat" id="now">Today</button><button class="flat" id="next">›</button></div>
+        <button class="flat" id="prev" aria-label="Earlier">‹</button><button class="flat" id="now">Today</button><button class="flat" id="next" aria-label="Later">›</button></div>
       ${this._message()}${this._loadError ? `<div class="error" role="alert">${esc(this._loadError)}</div>` : ""}
-      <div class="scroll"><table>
-        <thead><tr><th></th>${cols.map((s) => `<th>${esc(s || "Meals")}</th>`).join("")}</tr></thead>
+      <table>
+        <thead><tr><th></th>${cols.map((s) => `<th scope="col">${esc(s || "Meals")}</th>`).join("")}</tr></thead>
         <tbody>${rows}</tbody>
-      </table></div>
+      </table>
       ${slots.length ? "" : `<p class="muted">Set meal_slot_entity to add meals from this card.</p>`}
     </ha-card>`);
-    // On a phone the table scrolls sideways, and a refresh shouldn't move it.
-    if (scrolled) this.shadowRoot.querySelector(".scroll").scrollLeft = scrolled;
     if (painted) this._bind();
   }
-  _addForm() {
+  _addForm(name = "") {
     const options = this._recipes.map((r) => `<option>${esc(r)}</option>`).join("");
     return `<div class="addform">
-      <input id="a-name" list="recipes" placeholder="Recipe or meal name">
+      <input id="a-name" list="recipes" placeholder="Recipe or meal name" value="${esc(name)}">
       <datalist id="recipes">${options}</datalist>
-      <div class="row"><button id="a-save" ${this._busy ? "disabled" : ""}>Add</button><button class="flat" id="a-cancel">Cancel</button></div>
+      <div class="row"><button id="a-save" ${this._busy ? "disabled" : ""}>${name ? "Save" : "Add"}</button><button class="flat" id="a-cancel">Cancel</button></div>
     </div>`;
   }
   _bind() {
@@ -872,26 +909,39 @@ class SkylightMealPlanCard extends SkylightBase {
     $("prev")?.addEventListener("click", () => move(-1));
     $("next")?.addEventListener("click", () => move(1));
     $("now")?.addEventListener("click", () => move(0));
-    this.shadowRoot.querySelectorAll("a.add").forEach((a) =>
-      a.addEventListener("click", () => {
-        this._adding = { date: a.dataset.date, slot: a.dataset.slot };
+    this.shadowRoot.querySelectorAll("button.add, button.name").forEach((b) =>
+      b.addEventListener("click", () => {
+        const { date, slot, uid, name } = b.dataset;
+        this._adding = { date, slot, uid, name };
         this._render();
-        this.shadowRoot.getElementById("a-name")?.focus();
+        const input = $("a-name");
+        input?.focus();
+        input?.select();
       })
     );
-    $("a-cancel")?.addEventListener("click", () => ((this._adding = null), this._render()));
-    $("a-save")?.addEventListener("click", () => {
+    const cancel = () => ((this._adding = null), this._render());
+    const save = () => {
       const name = $("a-name").value.trim();
-      if (!name) return;
-      const { date, slot } = this._adding;
+      if (!name || this._busy) return;
+      const { date, slot, uid, name: was } = this._adding;
+      if (uid && name === was) return cancel();
       const isRecipe = this._recipes.some((r) => r.toLowerCase() === name.toLowerCase());
+      const what = isRecipe ? { recipe: name } : { name };
       this._run(null, async () => {
-        await this._service("plan_meal", { date, meal_slot: slot, ...(isRecipe ? { recipe: name } : { name }) });
+        // A planned meal's calendar uid is its meal id. Changing it keeps any repeats.
+        if (uid) await this._service("update_meal", { meal_id: uid, ...what });
+        else await this._service("plan_meal", { date, meal_slot: slot, ...what });
         this._adding = null;
         mealsChanged(this);
       });
+    };
+    $("a-cancel")?.addEventListener("click", cancel);
+    $("a-save")?.addEventListener("click", save);
+    $("a-name")?.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") save();
+      else if (e.key === "Escape") cancel();
     });
-    this.shadowRoot.querySelectorAll("a.x").forEach((a) =>
+    this.shadowRoot.querySelectorAll("button.x").forEach((a) =>
       a.addEventListener("click", () => {
         const msg = { type: "calendar/event/delete", entity_id: this._config.entity, uid: a.dataset.uid };
         if (a.dataset.rid) msg.recurrence_id = a.dataset.rid;

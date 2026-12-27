@@ -281,7 +281,8 @@ type: custom:skylight-chores-card
 - [ ] **Open recipe:** put the calendar card on a different view from the recipe card and set `recipes_path`. **Open recipe** on a meal goes to that recipe's page.
 - [ ] **Add recipe card:** try all four ways to add a recipe. Leave the link empty once to see the error.
 - [ ] **Recipe card:** search, open a recipe, **Add to grocery list**, **Plan**, **Edit** then **Save**, and **Import URL**.
-- [ ] **Meal plan card:** move between weeks, **+** to add a recipe or a free-text meal, **×** to remove.
+- [ ] **Meal plan card:** move between weeks, **Add** a recipe or a free-text meal, **×** to remove. A slot with a meal has no **Add**. On a phone, each day's slots are listed under it.
+- [ ] **Meal plan card, changing meals** 🟡**:** click a planned `HA Test Meal` and change its name, then pick one of your recipes. Each change shows on the frame in the same slot. Change one day of a repeating meal: only that day changes.
 - [ ] They all look right on your phone (Companion app) and in dark mode.
 
 ### 10. Sign-in and options
